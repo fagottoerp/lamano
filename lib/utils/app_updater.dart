@@ -149,10 +149,21 @@ class AppUpdater {
     }
   }
 
+  // Reintentos automáticos si la descarga se corta (pantalla bloqueada, app
+  // minimizada, red inestable). El APK pesa ~370MB: en redes móviles la
+  // descarga puede tardar varios minutos, y Android puede matar el socket
+  // HTTP en cualquier momento si no hay un foreground service protegiéndolo.
+  // En vez de dejar al usuario con el diálogo de "Actualizando..." colgado
+  // para siempre si eso pasa, reintentamos automáticamente reanudando desde
+  // los bytes ya descargados (HTTP Range), hasta _maxRetries veces.
+  static const int _maxRetries = 5;
+
   static Future<void> _downloadAndInstall(
       BuildContext context, String url, String version) async {
-    // Show progress dialog
     final progressNotifier = ValueNotifier<double>(0.0);
+    final statusNotifier = ValueNotifier<String>('Descargando...');
+    final observer = _DownloadLifecycleObserver(statusNotifier);
+    WidgetsBinding.instance.addObserver(observer);
 
     showDialog(
       context: context,
@@ -160,17 +171,27 @@ class AppUpdater {
       builder: (_) => PopScope(
         canPop: false,
         child: AlertDialog(
-          title: const Text('Actualizando...'),
+          title: const Text('⚠️ Actualizando (obligatorio)'),
           content: ValueListenableBuilder<double>(
             valueListenable: progressNotifier,
             builder: (_, value, __) => Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 LinearProgressIndicator(value: value > 0 ? value : null),
                 const SizedBox(height: 8),
-                Text(value > 0
-                    ? '${(value * 100).toStringAsFixed(0)}%'
-                    : 'Descargando...'),
+                ValueListenableBuilder<String>(
+                  valueListenable: statusNotifier,
+                  builder: (_, status, __) => Text(
+                    value > 0 ? '${(value * 100).toStringAsFixed(0)}% — $status' : status,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Mantén la pantalla encendida y la app abierta hasta que '
+                  'termine. Si se interrumpe, se reintentará automáticamente.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
               ],
             ),
           ),
@@ -179,7 +200,6 @@ class AppUpdater {
     );
 
     try {
-      // Use external downloads dir for APK install (required on Android 10+)
       Directory? dir;
       try {
         dir = await getExternalStorageDirectory();
@@ -188,32 +208,93 @@ class AppUpdater {
       final savePath = '${dir.path}/lamano-update-v$version.apk';
       final file = File(savePath);
 
-      final request = http.Request('GET', Uri.parse(url));
-      final response = await http.Client().send(request);
-      final total = response.contentLength ?? 0;
-      int received = 0;
+      await _downloadWithRetries(
+        url: url,
+        file: file,
+        progressNotifier: progressNotifier,
+        statusNotifier: statusNotifier,
+      );
 
-      final sink = file.openWrite();
-      await for (final chunk in response.stream) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          progressNotifier.value = received / total;
-        }
-      }
-      await sink.close();
-
+      WidgetsBinding.instance.removeObserver(observer);
       if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
       progressNotifier.dispose();
+      statusNotifier.dispose();
 
       await OpenFilex.open(savePath);
     } catch (e) {
+      WidgetsBinding.instance.removeObserver(observer);
       progressNotifier.dispose();
+      statusNotifier.dispose();
       if (context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error al descargar: $e')),
+          SnackBar(
+            content: Text('Error al descargar: $e. Vuelve a abrir la app para reintentar.'),
+            duration: const Duration(seconds: 6),
+          ),
         );
+      }
+    }
+  }
+
+  /// Descarga [url] a [file], reanudando por rango HTTP si una descarga
+  /// previa quedó parcial, y reintentando hasta [_maxRetries] veces si la
+  /// conexión se corta a mitad de camino.
+  static Future<void> _downloadWithRetries({
+    required String url,
+    required File file,
+    required ValueNotifier<double> progressNotifier,
+    required ValueNotifier<String> statusNotifier,
+  }) async {
+    int attempt = 0;
+    while (true) {
+      attempt++;
+      int existingBytes = 0;
+      if (await file.exists()) {
+        existingBytes = await file.length();
+      }
+
+      try {
+        final request = http.Request('GET', Uri.parse(url));
+        if (existingBytes > 0) {
+          request.headers['Range'] = 'bytes=$existingBytes-';
+        }
+        final response = await http.Client().send(request);
+
+        final isPartial = response.statusCode == 206;
+        final isFullRestart = response.statusCode == 200 && existingBytes > 0;
+        // Si pedimos un rango pero el servidor no lo soporta (200 en vez de
+        // 206), debemos reescribir el archivo desde cero para no corromperlo.
+        final startFresh = existingBytes == 0 || isFullRestart;
+        if (isFullRestart) existingBytes = 0;
+
+        final contentLength = response.contentLength ?? 0;
+        final total = isPartial ? existingBytes + contentLength : contentLength;
+        int received = existingBytes;
+
+        final sink = file.openWrite(
+          mode: startFresh ? FileMode.write : FileMode.append,
+        );
+        statusNotifier.value = attempt > 1
+            ? 'Reanudando descarga (intento $attempt)...'
+            : 'Descargando...';
+
+        await for (final chunk in response.stream) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            progressNotifier.value = received / total;
+          }
+        }
+        await sink.close();
+        return; // Éxito.
+      } catch (e) {
+        if (attempt >= _maxRetries) {
+          throw Exception('Descarga interrumpida tras $_maxRetries intentos ($e)');
+        }
+        statusNotifier.value = 'Conexión interrumpida, reintentando...';
+        await Future.delayed(Duration(seconds: 2 * attempt));
+        // Loop reintenta, reanudando desde los bytes ya escritos en [file].
       }
     }
   }
@@ -241,5 +322,32 @@ class AppUpdater {
     if (clean.isEmpty) return [0, 0, 0];
     final parts = clean.split('.');
     return parts.map((p) => int.tryParse(p) ?? 0).toList();
+  }
+}
+
+/// Detecta si la app pasa a segundo plano mientras se descarga la
+/// actualización, para avisar claramente al usuario (en vez de dejarlo
+/// adivinar por qué la descarga se congeló o reinició) que debe mantener
+/// la pantalla encendida y la app abierta durante todo el proceso.
+class _DownloadLifecycleObserver extends WidgetsBindingObserver {
+  _DownloadLifecycleObserver(this._statusNotifier);
+  final ValueNotifier<String> _statusNotifier;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+        _statusNotifier.value =
+            '⚠️ App en segundo plano: la descarga puede detenerse. '
+            'Vuelve a abrir la app.';
+        break;
+      case AppLifecycleState.resumed:
+        _statusNotifier.value = 'Reanudando...';
+        break;
+      case AppLifecycleState.inactive:
+        break;
+    }
   }
 }

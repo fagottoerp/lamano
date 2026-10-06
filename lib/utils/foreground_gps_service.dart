@@ -9,6 +9,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 const String _prefKeyUserId   = 'fg_gps_user_id';
 const String _prefKeyNickname = 'fg_gps_nickname';
 
+// Background (screen off / app minimized) heartbeat interval. This is the
+// ONLY GPS writer that should be active while the app is backgrounded —
+// `LocationTracker` (lib/utils/location_tracker.dart) is paused for the
+// same user during this time. 100 minutes keeps "last seen" presence useful
+// without blowing through the Firestore Spark plan's free write quota
+// (20,000 writes/day), which the previous 30s interval did in under an hour
+// with ~80 concurrent users. See incident notes 2026-10-06.
+const int _backgroundIntervalMs = 100 * 60 * 1000; // 100 minutes
+
 // ── Public API ────────────────────────────────────────────────────────────────
 
 void initForegroundTaskConfig() {
@@ -25,7 +34,7 @@ void initForegroundTaskConfig() {
       playSound: false,
     ),
     foregroundTaskOptions: ForegroundTaskOptions(
-      eventAction: ForegroundTaskEventAction.repeat(30000), // 30s
+      eventAction: ForegroundTaskEventAction.repeat(_backgroundIntervalMs),
       autoRunOnBoot: true,
       autoRunOnMyPackageReplaced: true,
       allowWakeLock: true,

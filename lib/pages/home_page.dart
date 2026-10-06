@@ -688,12 +688,29 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       case AppLifecycleState.resumed:
         _setUserPresence(true);
         _checkGpsGate();
+        // App volvió a primer plano: reanudar el GPS "en vivo" (frecuente).
+        // El servicio de background (foreground_gps_service, cada 100 min)
+        // sigue corriendo igual, pero mientras la app está abierta
+        // LocationTracker es la fuente de verdad más fresca.
+        LocationTracker.instance.resume();
         break;
       case AppLifecycleState.inactive:
+        // Transición momentánea (diálogo del sistema, picker, llamada breve).
+        // No pausamos el GPS aquí para evitar pausas/reanudaciones
+        // innecesarias; solo lo hacemos en paused/hidden/detached, que
+        // indican que la app realmente dejó de estar visible.
+        break;
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
       case AppLifecycleState.hidden:
         _setUserPresence(false);
+        // App pasó a segundo plano: pausar el GPS "en vivo" para que NO
+        // quede escribiendo en paralelo con foreground_gps_service.dart
+        // (que ya reporta presencia/ubicación cada 100 min en background).
+        // Tener ambos activos a la vez duplicaba las escrituras de
+        // Firestore y fue la causa principal de agotar la cuota gratuita
+        // de 20,000 escrituras/día. Ver notas de incidente 2026-10-06.
+        LocationTracker.instance.pause();
         break;
     }
   }

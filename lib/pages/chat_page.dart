@@ -97,6 +97,7 @@ class ChatPageState extends State<ChatPage> {
   StreamSubscription<DocumentSnapshot>? _peerPresenceSub;
   StreamSubscription<DocumentSnapshot>? _peerUserSub;
   Timer? _typingTimer;
+  bool _isCurrentlyMarkedTyping = false;
   String _peerAvatarUrl = '';
 
   // Mute
@@ -231,13 +232,28 @@ class ChatPageState extends State<ChatPage> {
     });
   }
 
+  // Antes: escribía a Firestore en CADA tecla presionada (sin debounce de
+  // entrada, solo el apagado tenía debounce de 5s). Con un mensaje de 20
+  // caracteres eso eran 20 escrituras. Ahora solo escribimos `isTyping:true`
+  // UNA VEZ al empezar a escribir (transición false->true); mientras el
+  // usuario sigue tecleando solo reiniciamos el timer local de apagado, sin
+  // volver a tocar Firestore hasta que realmente deja de escribir 5s.
   void _onTypingChanged(String val) {
-    _chatProvider.setTyping(_groupChatId, _currentUserId, val.isNotEmpty);
+    final isTyping = val.isNotEmpty;
     _typingTimer?.cancel();
-    if (val.isNotEmpty) {
+
+    if (isTyping) {
+      if (!_isCurrentlyMarkedTyping) {
+        _isCurrentlyMarkedTyping = true;
+        _chatProvider.setTyping(_groupChatId, _currentUserId, true);
+      }
       _typingTimer = Timer(const Duration(seconds: 5), () {
+        _isCurrentlyMarkedTyping = false;
         _chatProvider.setTyping(_groupChatId, _currentUserId, false);
       });
+    } else if (_isCurrentlyMarkedTyping) {
+      _isCurrentlyMarkedTyping = false;
+      _chatProvider.setTyping(_groupChatId, _currentUserId, false);
     }
   }
 
@@ -1115,6 +1131,7 @@ class ChatPageState extends State<ChatPage> {
         setState(() => _replyTo = null);
       }
       _chatProvider.setTyping(_groupChatId, _currentUserId, false);
+      _isCurrentlyMarkedTyping = false;
       _typingTimer?.cancel();
       try {
         await _chatProvider.sendMessage(

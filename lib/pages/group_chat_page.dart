@@ -66,6 +66,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
   Map<String, bool> _typingUsers = {};
   StreamSubscription? _groupTypingSub;
   Timer? _typingTimer;
+  bool _isCurrentlyMarkedTyping = false;
 
   // Mute
   int _mutedUntil = 0;
@@ -354,14 +355,29 @@ class _GroupChatPageState extends State<GroupChatPage> {
     });
   }
 
+  // Antes: escribía a Firestore en CADA tecla presionada (sin debounce de
+  // entrada). En un grupo de 73 miembros, cada persona escribiendo un
+  // mensaje normal generaba decenas de escrituras solo para el indicador
+  // "escribiendo...". Ahora solo escribimos `isTyping:true` UNA VEZ al
+  // empezar a escribir; mientras sigue tecleando solo se reinicia el timer
+  // local de apagado, sin volver a tocar Firestore hasta los 5s de inactividad.
   void _onTypingChanged(String val) {
-    _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, val.isNotEmpty);
+    final isTyping = val.isNotEmpty;
     _handleMentionInput(val);
     _typingTimer?.cancel();
-    if (val.isNotEmpty) {
+
+    if (isTyping) {
+      if (!_isCurrentlyMarkedTyping) {
+        _isCurrentlyMarkedTyping = true;
+        _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, true);
+      }
       _typingTimer = Timer(const Duration(seconds: 5), () {
+        _isCurrentlyMarkedTyping = false;
         _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, false);
       });
+    } else if (_isCurrentlyMarkedTyping) {
+      _isCurrentlyMarkedTyping = false;
+      _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, false);
     }
   }
 
@@ -712,6 +728,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
       setState(() => _replyTo = null);
     }
     _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, false);
+    _isCurrentlyMarkedTyping = false;
     _typingTimer?.cancel();
     _sendGroupMessage(content, type, extras: extras.isNotEmpty ? extras : null);
     if (_listScrollController.hasClients) {

@@ -6,25 +6,37 @@ import 'package:geolocator/geolocator.dart';
 import 'package:geolocator_android/geolocator_android.dart';
 import 'package:geolocator_apple/geolocator_apple.dart';
 
-/// Continuously tracks the user's GPS location and writes it to Firestore.
+/// Tracks the user's GPS location while the app is in the FOREGROUND
+/// (screen on, app visible) and writes it to Firestore.
 ///
 /// Writes to: users_locations/{userId} with
 ///   { lat, lng, accuracy, nickname, online, updatedAt, platform }
 ///
+/// IMPORTANT — Firestore write-quota design:
+/// This tracker is the "live" / frequent one and must be paused whenever the
+/// app goes to background (see `pause()`/`resume()`, wired from
+/// `home_page.dart`'s `didChangeAppLifecycleState`). The separate
+/// `foreground_gps_service.dart` takes over as the ONLY active tracker while
+/// the screen is off / app is backgrounded, at a much slower interval. Having
+/// both write at the same time duplicates Firestore writes for no benefit and
+/// was the main cause of exceeding the Firestore Spark plan's free daily
+/// write quota (20,000 writes/day) — see incident notes 2026-10-06.
+///
 /// Robustness features:
-///  - Foreground service on Android (sticky notification) so the OS does not
-///    kill the location stream when the app goes to background / screen off.
-///  - Background updates allowed on iOS.
 ///  - Heartbeat every [_heartbeatInterval] that re-writes `updatedAt` and
 ///    `online: true` even if the user has not moved, so the web panel can tell
 ///    the difference between "alive but quiet" and "dead/no signal".
 ///  - On stop() we mark offline. If the app crashes the heartbeat simply
-///    stops and the web side falls back to offline by staleness (3 min).
+///    stops and the web side falls back to offline by staleness.
 class LocationTracker {
   LocationTracker._();
   static final LocationTracker instance = LocationTracker._();
 
-  static const Duration _heartbeatInterval = Duration(seconds: 45);
+  // Foreground (app open, screen on) heartbeat interval. Kept short enough
+  // to be useful for live dispatch/logistics, but far from the old 45s which
+  // (combined with the background service) blew through the Firestore free
+  // write quota in about an hour with ~80 concurrent users.
+  static const Duration _heartbeatInterval = Duration(minutes: 15);
   static const int _distanceFilterMeters = 15;
 
   StreamSubscription<Position>? _sub;
@@ -33,6 +45,7 @@ class LocationTracker {
   String? _userId;
   String? _nickname;
   bool _running = false;
+  bool _paused = false;
 
   bool get isRunning => _running;
 
@@ -80,7 +93,55 @@ class LocationTracker {
     // still. Reuses the last known position if we have one.
     _heartbeat?.cancel();
     _heartbeat = Timer.periodic(_heartbeatInterval, (_) async {
-      if (!_running) return;
+      if (!_running || _paused) return;
+      final pos = _lastPos;
+      if (pos != null) {
+        await _write(userId, nickname, pos);
+      } else {
+        await _writePresenceOnly(userId, nickname);
+      }
+    });
+  }
+
+  /// Pauses the foreground stream + heartbeat WITHOUT marking the user
+  /// offline, because `foreground_gps_service.dart` takes over presence
+  /// reporting (at a slower interval) while the app is backgrounded. Call
+  /// this from `didChangeAppLifecycleState` on inactive/paused/hidden.
+  ///
+  /// Only one of the two GPS writers should be active at a time — this is
+  /// what prevents duplicate Firestore writes for the same user.
+  void pause() {
+    if (!_running || _paused) return;
+    _paused = true;
+    _sub?.cancel();
+    _sub = null;
+    _heartbeat?.cancel();
+    _heartbeat = null;
+  }
+
+  /// Resumes the foreground stream + heartbeat after a `pause()`. Call this
+  /// from `didChangeAppLifecycleState` on resumed.
+  void resume() {
+    if (!_running || !_paused) return;
+    _paused = false;
+    final userId = _userId;
+    final nickname = _nickname;
+    if (userId == null || nickname == null) return;
+
+    _sub = Geolocator.getPositionStream(
+      locationSettings: _buildSettings(nickname),
+    ).listen(
+      (pos) {
+        _lastPos = pos;
+        _write(userId, nickname, pos);
+      },
+      onError: (_) {},
+      cancelOnError: false,
+    );
+
+    _heartbeat?.cancel();
+    _heartbeat = Timer.periodic(_heartbeatInterval, (_) async {
+      if (!_running || _paused) return;
       final pos = _lastPos;
       if (pos != null) {
         await _write(userId, nickname, pos);
@@ -92,6 +153,7 @@ class LocationTracker {
 
   Future<void> stop(String userId) async {
     _running = false;
+    _paused = false;
     await _sub?.cancel();
     _sub = null;
     _heartbeat?.cancel();
