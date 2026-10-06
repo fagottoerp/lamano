@@ -1381,12 +1381,15 @@ class _GroupChatPageState extends State<GroupChatPage> {
     });
   }
 
+  // Antes: por cada mensaje seleccionado se hacía 1 .get() + 1 delete
+  // SECUENCIAL (await dentro de un for), bloqueando la UI de forma visible
+  // al borrar varios mensajes. Ahora todos los borrados se disparan EN
+  // PARALELO con Future.wait, manteniendo el mismo conteo de éxitos/fallos.
   Future<void> _deleteSelectedMessages() async {
     if (_selectedMessageIds.isEmpty) return;
     final ids = List<String>.from(_selectedMessageIds);
-    var deleted = 0;
-    var failed = 0;
-    for (final messageId in ids) {
+
+    final results = await Future.wait(ids.map((messageId) async {
       try {
         final doc = await FirebaseFirestore.instance
             .collection(FirestoreConstants.pathMessageCollection)
@@ -1401,12 +1404,15 @@ class _GroupChatPageState extends State<GroupChatPage> {
         } else {
           await _permanentDeleteMessage(messageId, widget.arguments.groupId);
         }
-        deleted++;
+        return true;
       } catch (e) {
-        failed++;
         debugPrint('Batch group delete failed for $messageId: $e');
+        return false;
       }
-    }
+    }));
+
+    final deleted = results.where((ok) => ok).length;
+    final failed = results.length - deleted;
     _clearSelection();
     Fluttertoast.showToast(
       msg: failed == 0
@@ -1486,23 +1492,31 @@ class _GroupChatPageState extends State<GroupChatPage> {
   }
 
   // ── Cargar miembros del grupo ──────────────────────────────
+  // Antes: 1 .get() secuencial por cada miembro (hasta 68 en grupos grandes),
+  // bloqueando la UI mientras se abría el panel de "Ver miembros". Ahora se
+  // leen todos los documentos EN PARALELO con Future.wait, preservando el
+  // orden original de la lista de miembros del grupo.
   Future<void> _loadGroupMembers() async {
     final snap = await FirebaseFirestore.instance
         .collection('groups')
         .doc(widget.arguments.groupId)
         .get();
     final uids = ((snap.data()?['members'] as List?) ?? []).cast<String>();
-    final List<Map<String, String>> members = [];
-    for (final uid in uids) {
-      final userSnap = await FirebaseFirestore.instance
+
+    final userSnaps = await Future.wait(
+      uids.map((uid) => FirebaseFirestore.instance
           .collection(FirestoreConstants.pathUserCollection)
           .doc(uid)
-          .get();
-      final d = userSnap.data();
+          .get()),
+    );
+
+    final List<Map<String, String>> members = [];
+    for (var i = 0; i < uids.length; i++) {
+      final d = userSnaps[i].data();
       if (d != null) {
         members.add({
-          'uid': uid,
-          'name': d[FirestoreConstants.nickname] as String? ?? uid,
+          'uid': uids[i],
+          'name': d[FirestoreConstants.nickname] as String? ?? uids[i],
           'avatar': d[FirestoreConstants.photoUrl] as String? ?? '',
         });
       }

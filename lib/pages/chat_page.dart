@@ -1201,12 +1201,15 @@ class ChatPageState extends State<ChatPage> {
     });
   }
 
+  // Antes: por cada mensaje seleccionado se hacía 1 .get() + 1 delete
+  // SECUENCIAL (await dentro de un for), bloqueando la UI de forma visible
+  // al borrar varios mensajes. Ahora todos los borrados se disparan EN
+  // PARALELO con Future.wait, manteniendo el mismo conteo de éxitos/fallos.
   Future<void> _deleteSelectedMessages() async {
     if (_selectedMessageIds.isEmpty) return;
     final ids = List<String>.from(_selectedMessageIds);
-    var deleted = 0;
-    var failed = 0;
-    for (final messageId in ids) {
+
+    final results = await Future.wait(ids.map((messageId) async {
       try {
         final doc = await FirebaseFirestore.instance
             .collection(FirestoreConstants.pathMessageCollection)
@@ -1221,12 +1224,15 @@ class ChatPageState extends State<ChatPage> {
         } else {
           await _hardDeleteMessage(messageId);
         }
-        deleted++;
+        return true;
       } catch (e) {
-        failed++;
         debugPrint('Batch delete failed for $messageId: $e');
+        return false;
       }
-    }
+    }));
+
+    final deleted = results.where((ok) => ok).length;
+    final failed = results.length - deleted;
     _clearSelection();
     Fluttertoast.showToast(
       msg: failed == 0

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
@@ -57,6 +58,13 @@ class CallService {
 
   /// Initiate a group call: creates a Firestore doc and sends push to all members.
   /// Returns the callId (= Agora channel name).
+  ///
+  /// El fan-out de notificaciones se delega al servidor en UNA sola llamada
+  /// HTTP (api_send_group_call_push.php), que lee los pushToken en batch y
+  /// envía los FCM en paralelo. Antes esto se hacía aquí mismo con N lecturas
+  /// Firestore + N llamadas HTTP secuenciales (una por miembro), bloqueando
+  /// la pantalla de "llamando..." del que origina la llamada durante minutos
+  /// en grupos grandes.
   static Future<String> startGroupCall({
     required String callerId,
     required String callerName,
@@ -80,26 +88,36 @@ class CallService {
       'createdAt': FieldValue.serverTimestamp(),
     });
 
-    // Fan-out push to all members except the caller
-    final others = memberIds.where((uid) => uid != callerId).toList();
-    if (others.isEmpty) return callId;
+    if (memberIds.where((uid) => uid != callerId).isEmpty) return callId;
 
-    final userDocs = await Future.wait(
-      others.map((uid) => _db.collection('users').doc(uid).get()),
-    );
-
-    for (final userDoc in userDocs) {
-      final pushToken = userDoc.data()?['pushToken'] as String?;
-      if (pushToken == null || pushToken.isEmpty) continue;
-      await _sendCallPush(
-        pushToken: pushToken,
-        callId: callId,
-        callerName: callerName,
-        callerId: callerId,
-        isVideo: isVideo,
-        groupName: groupName,
-      );
-    }
+    // Fire-and-forget con timeout corto: la llamada ya quedó registrada en
+    // Firestore (arriba), así que el caller puede unirse de inmediato sin
+    // esperar a que termine el fan-out de notificaciones.
+    //
+    // IMPORTANTE: se envía solo `group_id`, NO la lista de miembros. El
+    // servidor resuelve los miembros reales leyendo groups/{groupId} y
+    // verifica que `caller_uid` sea efectivamente miembro antes de enviar
+    // ningún push. Nunca confiar en una lista de UIDs provista por el
+    // cliente para decidir a quién notificar.
+    unawaited(http
+        .post(
+          Uri.parse(AppConstants.groupCallPushApiUrl),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'caller_name': callerName,
+            'caller_uid': callerId,
+            'room_name': callId,
+            'is_video': isVideo,
+            'group_name': groupName,
+            'group_id': groupId,
+          }),
+        )
+        .timeout(const Duration(seconds: 8))
+        .catchError((_) {
+      // Best-effort: la llamada sigue funcionando vía Firestore signaling
+      // aunque el push grupal falle o tarde.
+      return http.Response('', 0);
+    }));
 
     return callId;
   }

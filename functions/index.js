@@ -197,6 +197,7 @@ exports.sendPanicAlertPush = onDocumentCreated(
     const usersSnap = await admin.firestore()
       .collection("users")
       .where("rolId", "==", "1")
+      .limit(100)
       .get();
 
     const messages = [];
