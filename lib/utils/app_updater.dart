@@ -17,6 +17,16 @@ class AppUpdater {
 
   /// Checks for a new version and shows an update dialog if available.
   /// Call this from SplashPage before navigating.
+  ///
+  /// IMPORTANTE sobre `force: true` (usado en SplashPage antes de dejar
+  /// pasar al login): esta llamada NUNCA debe retornar dejando pasar al
+  /// usuario si el servidor indica `force_update: true`, ni siquiera si hay
+  /// un fallo de red, timeout, o la descarga se agota tras sus reintentos.
+  /// Antes, cualquiera de esos fallos caía en un `catch` silencioso (o un
+  /// SnackBar de error) y la app seguía normalmente hacia el login con la
+  /// versión vieja y bugueada — un "escape" real de la actualización
+  /// obligatoria que no requería que nadie la cancelara a propósito, bastaba
+  /// con tener mala señal al abrir la app. Ver incident notes 2026-10-06.
   static Future<void> checkAndUpdate(
     BuildContext context, {
     bool force = false,
@@ -38,21 +48,43 @@ class AppUpdater {
     _lastCheckAt = DateTime.now();
 
     try {
-      final cacheBust = DateTime.now().millisecondsSinceEpoch;
-      final response = await http
-          .get(Uri.parse('$_versionUrl?t=$cacheBust'))
-          .timeout(const Duration(seconds: 6));
+      Map<String, dynamic>? data;
+      int retryDelaySeconds = 3;
 
-      if (response.statusCode != 200) {
-        if (showUpToDate && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No se pudo consultar actualizaciones.')),
-          );
+      // Si force=true, reintentamos indefinidamente la consulta de versión
+      // ante cualquier fallo de red: nunca dejamos pasar al usuario "por las
+      // dudas" cuando no sabemos si hay una actualización obligatoria
+      // pendiente. Si force=false (chequeos oportunistas desde home_page),
+      // un solo intento es suficiente y fallar en silencio está bien.
+      while (true) {
+        try {
+          final cacheBust = DateTime.now().millisecondsSinceEpoch;
+          final response = await http
+              .get(Uri.parse('$_versionUrl?t=$cacheBust'))
+              .timeout(const Duration(seconds: 8));
+
+          if (response.statusCode == 200) {
+            data = jsonDecode(response.body) as Map<String, dynamic>;
+            break;
+          }
+          if (!force) {
+            if (showUpToDate && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('No se pudo consultar actualizaciones.')),
+              );
+            }
+            return;
+          }
+        } catch (_) {
+          if (!force) rethrow;
         }
-        return;
+
+        // force=true y la consulta falló: reintentar, con backoff hasta 30s.
+        if (!context.mounted) return;
+        await Future.delayed(Duration(seconds: retryDelaySeconds));
+        retryDelaySeconds = retryDelaySeconds < 30 ? retryDelaySeconds + 3 : 30;
       }
 
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
       final latestVersion = data['version'] as String;
       final latestBuild = data['build'] as int? ?? 0;
       final apkUrl = data['apk_url'] as String;
@@ -127,18 +159,47 @@ class AppUpdater {
         ),
       );
 
+      // Si es forzosa, el diálogo no tiene botón "Después" ni se puede
+      // cerrar (barrierDismissible/canPop en false), así que `confirm`
+      // solo puede ser `true` aquí. Este chequeo queda como defensa extra.
       if (confirm != true) {
-        // Si NO es forzosa, guardar que el usuario la rechazó
-        if (!forceUpdate) {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString(_prefsDismissedKey, latestVersion);
+        if (forceUpdate) {
+          // No debería ocurrir, pero por seguridad reintentamos el flujo
+          // completo en vez de dejar pasar al usuario.
+          _checking = false;
+          if (!context.mounted) return;
+          return checkAndUpdate(context, force: true, showUpToDate: showUpToDate);
         }
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_prefsDismissedKey, latestVersion);
         return;
       }
       if (!context.mounted) return;
 
-      await _downloadAndInstall(context, apkUrl, latestVersion);
+      // _downloadAndInstall ya reintenta la descarga internamente (ver
+      // _downloadWithRetries) y también reintenta abrir el instalador ante
+      // fallos de permiso (ver dentro de la función). Si aun así no logra
+      // completarse y es forzosa, reintentamos el flujo completo en vez de
+      // dejar pasar al usuario con un simple aviso de error.
+      final downloaded = await _downloadAndInstall(context, apkUrl, latestVersion);
+      if (!downloaded && forceUpdate) {
+        if (!context.mounted) return;
+        await Future.delayed(const Duration(seconds: 3));
+        _checking = false;
+        return checkAndUpdate(context, force: true, showUpToDate: showUpToDate);
+      }
     } catch (_) {
+      // Con force=true nunca debería llegar aquí (los fallos de red ya se
+      // reintentan arriba), pero por seguridad: si es forzosa, reintentar
+      // el flujo completo en vez de dejar pasar al usuario.
+      if (force) {
+        _checking = false;
+        if (context.mounted) {
+          await Future.delayed(const Duration(seconds: 3));
+          return checkAndUpdate(context, force: true, showUpToDate: showUpToDate);
+        }
+        return;
+      }
       if (showUpToDate && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Error al verificar actualización.')),
@@ -158,7 +219,11 @@ class AppUpdater {
   // los bytes ya descargados (HTTP Range), hasta _maxRetries veces.
   static const int _maxRetries = 5;
 
-  static Future<void> _downloadAndInstall(
+  /// Devuelve `true` si la descarga + apertura del instalador se completó,
+  /// `false` si falló tras agotar los reintentos internos (el llamador
+  /// decide qué hacer: si es una actualización forzosa, reintenta todo el
+  /// flujo desde `checkAndUpdate` en vez de dejar pasar al usuario).
+  static Future<bool> _downloadAndInstall(
       BuildContext context, String url, String version) async {
     final progressNotifier = ValueNotifier<double>(0.0);
     final statusNotifier = ValueNotifier<String>('Descargando...');
@@ -220,7 +285,43 @@ class AppUpdater {
       progressNotifier.dispose();
       statusNotifier.dispose();
 
-      await OpenFilex.open(savePath);
+      // OpenFilex.open() no lanza excepción ante fallos como "permiso de
+      // instalar apps desconocidas no concedido" — devuelve un OpenResult
+      // con `type` distinto de `done`. Si no lo chequeamos explícitamente,
+      // el usuario queda con el APK descargado pero el instalador nunca se
+      // abrió, y el flujo lo marcaría como "actualización completada" sin
+      // haberlo estado.
+      final result = await OpenFilex.open(savePath);
+      if (result.type != ResultType.done) {
+        if (context.mounted) {
+          String hint;
+          switch (result.type) {
+            case ResultType.permissionDenied:
+              hint = 'Activa el permiso "Instalar apps desconocidas" para La Mano '
+                  'en Ajustes, y vuelve a abrir la app.';
+              break;
+            case ResultType.noAppToOpen:
+              hint = 'El teléfono no tiene un instalador de APK disponible.';
+              break;
+            case ResultType.fileNotFound:
+              hint = 'El archivo descargado no se encontró, reintentando descarga.';
+              break;
+            default:
+              hint = result.message;
+          }
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('No se pudo abrir el instalador: $hint'),
+                duration: const Duration(seconds: 8)),
+          );
+        }
+        // fileNotFound amerita volver a descargar; los demás son errores de
+        // permisos/entorno que no se resuelven reintentando la descarga,
+        // pero igual reportamos "no completado" para que checkAndUpdate siga
+        // insistiendo con la actualización obligatoria en vez de dejar
+        // pasar al usuario con la versión vieja.
+        return false;
+      }
+      return true;
     } catch (e) {
       WidgetsBinding.instance.removeObserver(observer);
       progressNotifier.dispose();
@@ -229,11 +330,12 @@ class AppUpdater {
         Navigator.of(context, rootNavigator: true).pop();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error al descargar: $e. Vuelve a abrir la app para reintentar.'),
-            duration: const Duration(seconds: 6),
+            content: Text('Error al descargar: $e. Reintentando...'),
+            duration: const Duration(seconds: 4),
           ),
         );
       }
+      return false;
     }
   }
 
@@ -260,6 +362,16 @@ class AppUpdater {
           request.headers['Range'] = 'bytes=$existingBytes-';
         }
         final response = await http.Client().send(request);
+
+        // 416 = el archivo que ya tenemos en disco es >= al tamaño real del
+        // servidor (ej. una reinstalación/reintento tras ya haber terminado
+        // de descargar). No hay nada más que bajar: damos por completa la
+        // descarga en vez de anexar el cuerpo de error HTML del 416 al APK.
+        if (response.statusCode == 416) {
+          statusNotifier.value = 'Descarga ya completa.';
+          progressNotifier.value = 1.0;
+          return;
+        }
 
         final isPartial = response.statusCode == 206;
         final isFullRestart = response.statusCode == 200 && existingBytes > 0;

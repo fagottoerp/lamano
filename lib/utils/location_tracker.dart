@@ -32,11 +32,15 @@ class LocationTracker {
   LocationTracker._();
   static final LocationTracker instance = LocationTracker._();
 
-  // Foreground (app open, screen on) heartbeat interval. Kept short enough
-  // to be useful for live dispatch/logistics, but far from the old 45s which
-  // (combined with the background service) blew through the Firestore free
-  // write quota in about an hour with ~80 concurrent users.
-  static const Duration _heartbeatInterval = Duration(minutes: 15);
+  // Foreground (app open, screen on) heartbeat interval. Tuned so that GPS
+  // (foreground + background combined) uses ~15-20% of the Firestore Spark
+  // plan's free daily write quota (20,000 writes/day), leaving ~80% headroom
+  // for messaging/typing/presence. With the real active-user count (~38
+  // users with a push token) this lands at ~16.5% — see incident notes
+  // 2026-10-06. Re-check this math if the active user base grows
+  // significantly (recompute: users * 0.30 * (60/7) + users * 0.70 *
+  // (60/40), writes/hour, * 24 for a day).
+  static const Duration _heartbeatInterval = Duration(minutes: 7);
   static const int _distanceFilterMeters = 15;
 
   StreamSubscription<Position>? _sub;
