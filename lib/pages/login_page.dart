@@ -7,7 +7,6 @@ import 'package:fluttertoast/fluttertoast.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 
 import 'home_page.dart';
 
@@ -16,14 +15,14 @@ class LoginPage extends StatefulWidget {
   State<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
+class _LoginPageState extends State<LoginPage>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   String _appVersion = '';
 
-  late final YoutubePlayerController _ytController;
-  static const _videoId = 'SC_HySSCUe4';
+  late final AnimationController _bgController;
 
   @override
   void initState() {
@@ -32,20 +31,10 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
     PackageInfo.fromPlatform().then((info) {
       if (mounted) setState(() => _appVersion = '${info.version} (build ${info.buildNumber})');
     });
-    _ytController = YoutubePlayerController.fromVideoId(
-      videoId: _videoId,
-      autoPlay: true,
-      params: const YoutubePlayerParams(
-        mute: false,
-        showControls: false,
-        showFullscreenButton: false,
-        loop: true,
-        showVideoAnnotations: false,
-        strictRelatedVideos: true,
-        enableCaption: false,
-        playsInline: true,
-      ),
-    );
+    _bgController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 8),
+    )..repeat(reverse: true);
   }
 
   @override
@@ -53,7 +42,7 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _usernameController.dispose();
     _passwordController.dispose();
-    _ytController.close();
+    _bgController.dispose();
     super.dispose();
   }
 
@@ -82,76 +71,115 @@ class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
         break;
     }
 
-    return YoutubePlayerScaffold(
-      controller: _ytController,
-      builder: (context, player) {
-        return Scaffold(
-          resizeToAvoidBottomInset: true,
-          body: Stack(
-            fit: StackFit.expand,
-            children: [
-              // ── YouTube video fullscreen background ──
-              SizedBox.expand(
-                child: FittedBox(
-                  fit: BoxFit.cover,
-                  child: SizedBox(
-                    width: 16,
-                    height: 9,
-                    child: player,
+    return Scaffold(
+      resizeToAvoidBottomInset: true,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // ── Animated gradient background (reliable, no network) ──
+          AnimatedBuilder(
+            animation: _bgController,
+            builder: (context, _) {
+              final t = _bgController.value;
+              return DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment(-1 + 2 * t, -1),
+                    end: Alignment(1, 1 - 2 * t),
+                    colors: const [
+                      Color(0xFF00030F),
+                      Color(0xFF0A1133),
+                      Color(0xFF141A4D),
+                      Color(0xFF05040F),
+                    ],
                   ),
                 ),
+              );
+            },
+          ),
+          // ── Soft glowing orbs for depth ──
+          AnimatedBuilder(
+            animation: _bgController,
+            builder: (context, _) {
+              final t = _bgController.value;
+              return Stack(
+                children: [
+                  Positioned(
+                    top: 60 + 40 * t,
+                    left: -40,
+                    child: _glowOrb(const Color(0xFFFFD700), 180, 0.10),
+                  ),
+                  Positioned(
+                    bottom: 80 - 40 * t,
+                    right: -50,
+                    child: _glowOrb(const Color(0xFF4466FF), 220, 0.14),
+                  ),
+                ],
+              );
+            },
+          ),
+          // ── Dark overlay for readability ──
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0x66000020),
+                  Color(0xAA000015),
+                  Color(0xDD000010),
+                ],
               ),
-              // ── Dark overlay ──
-              Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0xCC000020),
-                      Color(0xDD000015),
-                      Color(0xEE000010),
+            ),
+          ),
+          // ── Content ──
+          SafeArea(
+            child: SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: MediaQuery.of(context).size.height -
+                      MediaQuery.of(context).padding.top,
+                ),
+                child: IntrinsicHeight(
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 32),
+                      _buildLogo(),
+                      const SizedBox(height: 16),
+                      _buildPromoText(),
+                      const Spacer(),
+                      _buildLoginCard(authProvider),
+                      const SizedBox(height: 12),
+                      _buildRegisterButton(),
+                      const SizedBox(height: 20),
+                      Text(
+                        _appVersion.isNotEmpty
+                            ? 'v$_appVersion  ·  By Mr. Unknown'
+                            : 'By Mr. Unknown',
+                        style: const TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      const SizedBox(height: 12),
                     ],
                   ),
                 ),
               ),
-              // ── Content ──
-              SafeArea(
-                child: SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: MediaQuery.of(context).size.height -
-                          MediaQuery.of(context).padding.top,
-                    ),
-                    child: IntrinsicHeight(
-                      child: Column(
-                        children: [
-                          const SizedBox(height: 32),
-                          _buildLogo(),
-                          const SizedBox(height: 16),
-                          _buildPromoText(),
-                          const Spacer(),
-                          _buildLoginCard(authProvider),
-                          const SizedBox(height: 12),
-                          _buildRegisterButton(),
-                          const SizedBox(height: 20),
-                          Text(
-                            _appVersion.isNotEmpty
-                                ? 'v$_appVersion  ·  By Mr. Unknown'
-                                : 'By Mr. Unknown',
-                            style: const TextStyle(color: Colors.white38, fontSize: 11),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        );
-      },
+        ],
+      ),
+    );
+  }
+
+  Widget _glowOrb(Color color, double size, double opacity) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [color.withOpacity(opacity), color.withOpacity(0)],
+        ),
+      ),
     );
   }
 

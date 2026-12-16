@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_chat_demo/constants/app_constants.dart';
 import 'package:flutter_chat_demo/constants/color_constants.dart';
 import 'package:geolocator/geolocator.dart';
@@ -16,6 +17,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../constants/firestore_constants.dart';
 import '../utils/connectivity_service.dart';
 import '../utils/safe_json.dart';
+import '../widgets/ofertas_libres_listener.dart';
 import 'chat_page.dart' show ChatPage, ChatPageArguments;
 
 class MotoboOrdersPage extends StatefulWidget {
@@ -174,6 +176,10 @@ class _OrdersListState extends State<_OrdersList> with AutomaticKeepAliveClientM
   bool _hasFetchedAtLeastOnce = false;
   // Last known motoboy position — updated on each fetch attempt
   Position? _lastPosition;
+  // Órdenes pendientes ya vistas, para avisar solo las nuevas
+  final Set<int> _knownPendingIds = {};
+  bool _pendingPrimed = false;
+  String _rolId = '';
 
   @override
   bool get wantKeepAlive => true;
@@ -181,6 +187,9 @@ class _OrdersListState extends State<_OrdersList> with AutomaticKeepAliveClientM
   @override
   void initState() {
     super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) setState(() => _rolId = prefs.getString(FirestoreConstants.rolId) ?? '');
+    });
     if (widget.isActive) {
       _fetch(force: true);
     }
@@ -287,6 +296,11 @@ class _OrdersListState extends State<_OrdersList> with AutomaticKeepAliveClientM
           _loading = false;
         });
         _hasFetchedAtLeastOnce = true;
+        if (widget.tab == 'pendientes') {
+          try {
+            await _notifyNewPendingOrders(fetchedOrders);
+          } catch (_) { /* el aviso es best-effort */ }
+        }
       } else {
         if (!mounted) return;
         setState(() {
@@ -305,6 +319,54 @@ class _OrdersListState extends State<_OrdersList> with AutomaticKeepAliveClientM
       setState(() { _error = e.toString(); _loading = false; });
     } finally {
       _fetchInProgress = false;
+    }
+  }
+
+  Future<void> _notifyNewPendingOrders(List<Map<String, dynamic>> orders) async {
+    final ids = orders
+        .map((o) => (o['id'] as num?)?.toInt() ?? 0)
+        .where((id) => id > 0)
+        .toSet();
+    if (!_pendingPrimed) {
+      _knownPendingIds.addAll(ids);
+      _pendingPrimed = true;
+      return;
+    }
+    final newIds = ids.difference(_knownPendingIds);
+    if (newIds.isEmpty) return;
+    _knownPendingIds.addAll(newIds);
+
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('app_icon'),
+      ),
+    );
+    final android = plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    await android?.requestNotificationsPermission();
+    await android?.createNotificationChannel(const AndroidNotificationChannel(
+      'motoboy_orders_v1',
+      'Órdenes asignadas',
+      importance: Importance.max,
+    ));
+    for (final id in newIds) {
+      await plugin.show(
+        id: 7000000 + id,
+        title: 'Nueva orden asignada',
+        body: newIds.length == 1
+            ? 'Tienes la orden #$id en Pendientes'
+            : 'Tienes ${newIds.length} órdenes nuevas en Pendientes',
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'motoboy_orders_v1',
+            'Órdenes asignadas',
+            importance: Importance.max,
+            priority: Priority.high,
+          ),
+          iOS: DarwinNotificationDetails(),
+        ),
+      );
+      if (newIds.length > 1) break;
     }
   }
 
@@ -826,6 +888,17 @@ class _OrdersListState extends State<_OrdersList> with AutomaticKeepAliveClientM
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final body = _buildBody(context);
+    if (widget.tab != 'pendientes') return body;
+    return OfertasLibresListener(
+      userId: widget.userId,
+      rolId: _rolId,
+      onTomada: _fetch,
+      child: body,
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (_error != null) return Center(child: Column(
       mainAxisSize: MainAxisSize.min,

@@ -28,6 +28,21 @@ class _ContactsPageState extends State<ContactsPage> {
   late final _homeProvider = context.read<HomeProvider>();
   late final _authProvider = context.read<AuthProvider>();
   late final String _currentUserId;
+  Future<QuerySnapshot>? _usersFuture;
+  String _usersKey = '';
+
+  Future<QuerySnapshot> _usersFor() {
+    final key = '$_limit|${_textSearch.trim()}';
+    if (key != _usersKey || _usersFuture == null) {
+      _usersKey = key;
+      _usersFuture = _homeProvider.getUsersOnce(
+        FirestoreConstants.pathUserCollection,
+        _limit,
+        _textSearch,
+      );
+    }
+    return _usersFuture!;
+  }
 
   @override
   void initState() {
@@ -73,25 +88,13 @@ class _ContactsPageState extends State<ContactsPage> {
           children: [
             _buildSearchBar(),
             Expanded(
-              child: StreamBuilder<QuerySnapshot>(
-                stream: _homeProvider.getStreamFireStore(
-                  FirestoreConstants.pathUserCollection,
-                  _limit,
-                  _textSearch,
-                ),
+              child: FutureBuilder<QuerySnapshot>(
+                future: _usersFor(),
                 builder: (_, snapshot) {
-                  if (!snapshot.hasData) {
+                  if (snapshot.connectionState != ConnectionState.done) {
                     return const Center(child: CircularProgressIndicator(color: ColorConstants.themeColor));
                   }
-                  final allDocs = snapshot.data?.docs ?? [];
-                  final q = _textSearch.trim().toLowerCase();
-                  final docs = q.isEmpty
-                      ? allDocs
-                      : allDocs.where((d) {
-                          final user = UserChat.fromDocument(d);
-                          return user.nickname.toLowerCase().contains(q) ||
-                              user.aboutMe.toLowerCase().contains(q);
-                        }).toList();
+                  final docs = snapshot.data?.docs ?? [];
                   if (docs.isEmpty) {
                     return const Center(child: Text('No se encontraron contactos'));
                   }
@@ -141,7 +144,7 @@ class _ContactsPageState extends State<ContactsPage> {
                 });
               },
               decoration: const InputDecoration.collapsed(
-                hintText: 'Buscar por nombre o rol',
+                hintText: 'Buscar por nombre',
                 hintStyle: TextStyle(fontSize: 13, color: ColorConstants.greyColor),
               ),
               style: const TextStyle(fontSize: 13),

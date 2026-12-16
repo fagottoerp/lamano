@@ -18,6 +18,7 @@ class GroupRadioService {
   GroupRadioService._internal();
   
   RtcEngine? _engine;
+  Timer? _heartbeatTimer;
   String? _currentChannelName;    // canal Agora (sanitizado)
   String? _currentGroupChatId;   // groupChatId original para Firestore
   String? _currentUserId;
@@ -184,6 +185,8 @@ class GroupRadioService {
       debugPrint('[RADIO] ✅ Conexión completada (canal: $channelName, uid: $agoraUid)');
       // Mantener CPU/audio activo cuando pantalla se bloquea
       _startRadioWakeLock(userName);
+      // Heartbeat: refresca lastSeen/connectedAt para que un crash se detecte solo
+      _startHeartbeat();
       // Notificar en el chat del grupo
       await _sendRadioSystemMessage(groupChatId, userId, userName);
       return true;
@@ -197,6 +200,8 @@ class GroupRadioService {
   /// Desconectar del canal
   Future<void> disconnect() async {
     _stopRadioWakeLock();
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
     try {
       if (_engine != null && _isConnected) {
         await _engine!.leaveChannel();
@@ -228,6 +233,38 @@ class GroupRadioService {
     } catch (e) {
       debugPrint('[RADIO] Error desconectando: $e');
     }
+  }
+
+  /// Heartbeat: mientras la radio esté conectada, refresca periódicamente
+  /// `connectedAt` del usuario y `radio_status.lastSeen` del grupo. Si la app
+  /// crashea o se cierra a la fuerza, el heartbeat se detiene, el estado queda
+  /// "viejo", el header lo trata como inactivo y la limpieza por antigüedad
+  /// borra el doc huérfano. Así nunca queda un "N en radio" pegado.
+  void _startHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer.periodic(const Duration(minutes: 2), (_) async {
+      if (!_isConnected || _currentGroupChatId == null || _currentUserId == null) {
+        return;
+      }
+      try {
+        final groupRef = FirebaseFirestore.instance
+            .collection('groups')
+            .doc(_currentGroupChatId!);
+        await groupRef
+            .collection('radio_connected')
+            .doc(_currentUserId!)
+            .set({'connectedAt': FieldValue.serverTimestamp()},
+                SetOptions(merge: true));
+        final connectedSnap = await groupRef.collection('radio_connected').get();
+        await groupRef.set({
+          'radio_status': {
+            'lastSeen': DateTime.now().millisecondsSinceEpoch,
+            'active': true,
+            'connectedCount': connectedSnap.docs.length,
+          }
+        }, SetOptions(merge: true));
+      } catch (_) {}
+    });
   }
 
   /// Activar PTT (Push-To-Talk) - Desmutear micrófono

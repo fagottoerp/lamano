@@ -12,6 +12,8 @@ class LiveLocationService {
   static final instance = LiveLocationService._();
 
   StreamSubscription<Position>? _positionSub;
+  DateTime? _lastWriteAt;
+  static const Duration _minWriteGap = Duration(seconds: 10);
   String? _activeDocId;
   String? _activeGroupId;
   String? _activeUserId;
@@ -104,6 +106,9 @@ class LiveLocationService {
 
   Future<void> _updatePosition(String docId, String groupId, String userId,
       String nickname, Position pos) async {
+    final now = DateTime.now();
+    if (_lastWriteAt != null && now.difference(_lastWriteAt!) < _minWriteGap) return;
+    _lastWriteAt = now;
     await Future.wait([
       FirebaseFirestore.instance
           .collection(FirestoreConstants.pathLiveLocations)

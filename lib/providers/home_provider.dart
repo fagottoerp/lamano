@@ -12,4 +12,16 @@ class HomeProvider {
   Stream<QuerySnapshot> getStreamFireStore(String pathCollection, int limit, String? textSearch) {
     return firebaseFirestore.collection(pathCollection).limit(limit).snapshots();
   }
+
+  Future<QuerySnapshot> getUsersOnce(String pathCollection, int limit, String textSearch) {
+    Query query = firebaseFirestore.collection(pathCollection);
+    final q = textSearch.trim();
+    if (q.isNotEmpty) {
+      query = query
+          .orderBy('nickname')
+          .startAt([q])
+          .endAt(['$q\uf8ff']);
+    }
+    return query.limit(limit).get();
+  }
 }

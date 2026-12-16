@@ -104,21 +104,15 @@ class _TempChatsPageState extends State<TempChatsPage> with AutomaticKeepAliveCl
       return;
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    final myFirebaseUid = prefs.getString(FirestoreConstants.id) ?? '';
-
-    // Room ID includes all known participants to pass Firestore rules.
+    final myFirebaseUid = (await SharedPreferences.getInstance()).getString(FirestoreConstants.id) ?? '';
+    if (!mounted) return;
+    // Las reglas de Firestore solo dejan leer la sala si el UID aparece en su nombre.
     final participants = <String>{};
     if (myFirebaseUid.isNotEmpty) participants.add(myFirebaseUid);
-    if (motoboyFirebaseUid.isNotEmpty) participants.add(motoboyFirebaseUid);
+    participants.add(motoboyFirebaseUid);
     if (motoboy2Uid.isNotEmpty) participants.add(motoboy2Uid);
     final sorted = participants.toList()..sort((a, b) => b.compareTo(a));
-    final customGroupChatId = sorted.isNotEmpty
-      ? 'order-$orderId-${sorted.join('-')}'
-      : 'order-$orderId';
-
-    // Always use primary motoboy as peerId so GPS tracking works correctly.
-    // The customGroupChatId already includes all participant UIDs for the room.
+    final customGroupChatId = 'order-$orderId-${sorted.join('-')}';
     Navigator.push(
       context,
       MaterialPageRoute(

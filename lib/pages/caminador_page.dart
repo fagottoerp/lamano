@@ -16,6 +16,7 @@ import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter_chat_demo/utils/polling_stream.dart';
 
 const String _kCaminadorRoleId = '3732';
 const String _kRoutesCollection = 'caminador_routes';
@@ -70,7 +71,10 @@ class _CaminadorPageState extends State<CaminadorPage> {
       color: ColorConstants.bgApp,
       child: SafeArea(
         child: StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance.collection(_kRoutesCollection).snapshots(),
+          stream: pollQuery(
+            FirebaseFirestore.instance.collection(_kRoutesCollection),
+            const Duration(seconds: 60),
+          ),
           builder: (context, snapshot) {
             final routes = _visibleRoutes(snapshot.data?.docs ?? const []);
             final activeCount = routes.where((r) => _statusOf(r.data) == 'active').length;

@@ -12,9 +12,11 @@ import 'package:provider/provider.dart';
 import 'package:record/record.dart';
 
 import 'package:flutter_chat_demo/constants/constants.dart';
+import 'package:flutter_chat_demo/utils/location_tracker.dart';
 import 'package:flutter_chat_demo/providers/auth_provider.dart' as app_auth;
 import 'package:flutter_chat_demo/providers/chat_provider.dart';
 import 'package:flutter_chat_demo/services/live_location_service.dart';
+import 'package:flutter_chat_demo/utils/polling_stream.dart';
 import 'package:flutter_chat_demo/widgets/theme_widgets.dart';
 
 class GpsVivoPage extends StatefulWidget {
@@ -113,9 +115,12 @@ class _GpsVivoPageState extends State<GpsVivoPage> {
               ],
             ),
             body: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('users_locations')
-                  .snapshots(),
+              stream: pollQueryBuilder(
+                () => FirebaseFirestore.instance
+                    .collection('users_locations')
+                    .where('updatedAt', isGreaterThan: DateTime.now().millisecondsSinceEpoch - const Duration(hours: 24).inMilliseconds),
+                const Duration(seconds: 30),
+              ),
               builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
             return const Center(child: CircularProgressIndicator(color: ColorConstants.primaryColor));
@@ -346,6 +351,22 @@ class _GpsVivoPageState extends State<GpsVivoPage> {
                             heroTag: 'btn_view_all',
                             onPressed: () => setState(() => _selectedUserId = null),
                             child: const Icon(Icons.people, color: Colors.white),
+                          ),
+                          const SizedBox(height: 12),
+                          // Botón "Presente": marca mi punto ahora mismo
+                          FloatingActionButton.extended(
+                            backgroundColor: Colors.green,
+                            heroTag: 'btn_presente',
+                            icon: const Icon(Icons.my_location, color: Colors.white),
+                            label: const Text('Presente', style: TextStyle(color: Colors.white)),
+                            onPressed: () async {
+                              Fluttertoast.showToast(msg: 'Marcando tu ubicación...');
+                              final ok = await LocationTracker.instance.markPresent();
+                              Fluttertoast.showToast(
+                                msg: ok ? 'Te marcaste presente' : 'No se pudo obtener tu ubicación',
+                                backgroundColor: ok ? Colors.green : Colors.red,
+                              );
+                            },
                           ),
                           const SizedBox(height: 12),
                           // Botón Walkie-Talkie PTT

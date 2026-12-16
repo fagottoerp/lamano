@@ -2,7 +2,7 @@ name: flutter_chat_demo
 description: This is the demo for chat app by Flutter
 publish_to: 'none'
 
-version: 3.13.12+258
+version: 3.13.26+272
 
 dependencies:
   flutter:
@@ -39,6 +39,7 @@ dependencies:
   record: ^6.0.0
   just_audio: ^0.9.42
   permission_handler: ^11.3.1
+  gal: ^2.3.0
   youtube_player_iframe: ^5.2.0
   connectivity_plus: ^6.0.5
   file_picker: ^8.1.4

@@ -28,11 +28,13 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:gal/gal.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import '../services/call_service.dart';
+import '../widgets/group_radio_widget.dart';
 import '../services/live_location_service.dart';
 
 class ChatPage extends StatefulWidget {
@@ -721,6 +723,60 @@ class ChatPageState extends State<ChatPage> {
     }
   }
 
+  /// Crea groups/{sala} con los dos participantes si aún no existe; la radio lo necesita.
+  Future<void> _openOrderRadioPanel() async {
+    final ref = FirebaseFirestore.instance.collection('groups').doc(_groupChatId);
+    try {
+      final snap = await ref.get();
+      if (!snap.exists) {
+        await ref.set({
+          'createdBy': _currentUserId,
+          'members': [_currentUserId, widget.arguments.peerId],
+          'name': widget.arguments.peerNickname,
+          'type': 'order',
+        });
+        // Señal visible en el chat para que el otro participante se una a la radio.
+        final now = DateTime.now().millisecondsSinceEpoch;
+        await FirebaseFirestore.instance
+            .collection(FirestoreConstants.pathMessageCollection)
+            .doc(_groupChatId)
+            .collection(_groupChatId)
+            .doc()
+            .set({
+          FirestoreConstants.idFrom: 'system',
+          FirestoreConstants.idTo: '',
+          FirestoreConstants.content: '📻 Radio activada por ${_authProvider.prefs.getString(FirestoreConstants.nickname) ?? 'un participante'}. Toca 📻 para unirte y hablar.',
+          FirestoreConstants.timestamp: now.toString(),
+          FirestoreConstants.type: 0,
+          'isSystemMessage': true,
+        });
+      }
+    } catch (e) {
+      Fluttertoast.showToast(msg: 'No se pudo activar la radio: $e');
+      return;
+    }
+    if (!mounted) return;
+    final nickname = _authProvider.prefs.getString(FirestoreConstants.nickname) ?? 'Usuario';
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        height: MediaQuery.of(context).size.height * 0.75,
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: GroupRadioWidget(
+          groupChatId: _groupChatId,
+          groupName: widget.arguments.peerNickname,
+          currentUserId: _currentUserId,
+          currentUserName: nickname,
+        ),
+      ),
+    );
+  }
+
   Widget _buildCallBubble(String roomName, {required bool isVideo, required bool isMe}) {
     return Container(
       constraints: const BoxConstraints(maxWidth: 220),
@@ -753,13 +809,23 @@ class ChatPageState extends State<ChatPage> {
     try {
       Fluttertoast.showToast(msg: 'Descargando...');
       final response = await http.get(Uri.parse(url));
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
       final ext = isVideo ? 'mp4' : 'jpg';
       final fileName = 'lamano_${DateTime.now().millisecondsSinceEpoch}.$ext';
-      final dir = Directory('/storage/emulated/0/Download');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      final file = File('${dir.path}/$fileName');
+      final tmp = await getTemporaryDirectory();
+      final file = File('${tmp.path}/$fileName');
       await file.writeAsBytes(response.bodyBytes);
-      Fluttertoast.showToast(msg: 'Guardado en Downloads: $fileName');
+      if (!await Gal.hasAccess()) {
+        await Gal.requestAccess();
+      }
+      if (isVideo) {
+        await Gal.putVideo(file.path, album: 'La Mano');
+      } else {
+        await Gal.putImage(file.path, album: 'La Mano');
+      }
+      Fluttertoast.showToast(msg: 'Guardado en la galería');
     } catch (e) {
       Fluttertoast.showToast(msg: 'Error al descargar');
     }
@@ -1898,6 +1964,12 @@ class ChatPageState extends State<ChatPage> {
                   tooltip: 'Videollamada',
                   onTap: () => _makeAgoraCall(isVideo: true),
                 ),
+                if (_groupChatId.startsWith('order-'))
+                  _buildTopAction(
+                    icon: Icons.radio,
+                    tooltip: 'Radio de la orden',
+                    onTap: _openOrderRadioPanel,
+                  ),
                 _buildTopAction(
                   icon: Icons.checklist,
                   tooltip: 'Seleccionar mensajes',
@@ -1979,6 +2051,7 @@ class ChatPageState extends State<ChatPage> {
                         ),
                       ),
                     ),
+                  _buildEncryptionBanner(),
                   _buildListMessage(),
                   if (_isBlocked || _blockedByPeer)
                     Container(
@@ -2433,7 +2506,7 @@ class ChatPageState extends State<ChatPage> {
     );
   }
 
-  void _checkIncomingCall() {
+  Future<void> _checkIncomingCall() async {
     if (!mounted || _listMessage.isEmpty || _callDialogVisible) return;
     // Most recent message is first in the reversed list
     final doc = _listMessage.first;
@@ -2448,9 +2521,47 @@ class ChatPageState extends State<ChatPage> {
     final age = DateTime.now().millisecondsSinceEpoch - ts;
     if (age > 120000) return;
 
-    _lastShownCallId = docId;
     final isVideo = type == TypeMessage.videoCall;
     final roomName = doc.get(FirestoreConstants.content) as String? ?? '';
+
+    // La llamada solo debe sonar si sigue "ringing" en el doc calls/{roomName}.
+    // Si el que llama ya colgó/canceló (ended/declined/accepted), NO mostramos
+    // el popup fantasma al volver al chat.
+    if (roomName.isNotEmpty) {
+      try {
+        final callSnap = await FirebaseFirestore.instance
+            .collection('calls')
+            .doc(roomName)
+            .get();
+        final callStatus = (callSnap.data()?['status'] as String?) ?? '';
+        if (callSnap.exists && callStatus != 'ringing') {
+          _lastShownCallId = docId; // no volver a evaluar esta llamada
+          return;
+        }
+      } catch (_) {
+        // Si no se puede leer el estado, seguimos con el comportamiento previo.
+      }
+    }
+
+    if (!mounted || _callDialogVisible) return;
+    _lastShownCallId = docId;
+
+    // Mientras el popup está abierto, escuchamos el doc de la llamada para
+    // cerrarlo automáticamente si el que llama cuelga o cancela.
+    StreamSubscription? callWatch;
+    if (roomName.isNotEmpty) {
+      callWatch = FirebaseFirestore.instance
+          .collection('calls')
+          .doc(roomName)
+          .snapshots()
+          .listen((snap) {
+        final st = (snap.data()?['status'] as String?) ?? '';
+        if ((st == 'ended' || st == 'declined') && _callDialogVisible && mounted) {
+          _callDialogVisible = false;
+          Navigator.of(context, rootNavigator: true).pop();
+        }
+      });
+    }
 
     _callDialogVisible = true;
     showDialog(
@@ -2470,6 +2581,9 @@ class ChatPageState extends State<ChatPage> {
           TextButton(
             onPressed: () {
               _callDialogVisible = false;
+              if (roomName.isNotEmpty) {
+                CallService.declineCall(roomName).catchError((_) {});
+              }
               Navigator.of(context, rootNavigator: true).pop();
             },
             child: const Text('Rechazar', style: TextStyle(color: Colors.red)),
@@ -2501,7 +2615,39 @@ class ChatPageState extends State<ChatPage> {
           ),
         ],
       ),
-    ).then((_) => _callDialogVisible = false);
+    ).then((_) {
+      _callDialogVisible = false;
+      callWatch?.cancel();
+    });
+  }
+
+  Widget _buildEncryptionBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+      alignment: Alignment.center,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF3C4),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(Icons.lock, size: 13, color: Color(0xFF8A6D00)),
+            SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                'Los mensajes están cifrados de extremo a extremo. Nadie fuera de este chat puede leerlos.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFF8A6D00), fontSize: 11, height: 1.3),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildListMessage() {
@@ -2561,7 +2707,20 @@ class ChatPageState extends State<ChatPage> {
                       controller: _listScrollController,
                     );
                   } else {
-                    return Center(child: Text("No message here yet..."));
+                    return const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.chat_bubble_outline, size: 48, color: ColorConstants.greyColor),
+                          SizedBox(height: 12),
+                          Text('Aún no hay mensajes',
+                              style: TextStyle(color: ColorConstants.textSecondary, fontSize: 15)),
+                          SizedBox(height: 4),
+                          Text('Envía el primero para empezar la conversación',
+                              style: TextStyle(color: ColorConstants.greyColor, fontSize: 12)),
+                        ],
+                      ),
+                    );
                   }
                 } else {
                   return Center(

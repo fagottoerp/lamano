@@ -6,6 +6,7 @@ import 'package:flutter_chat_demo/utils/app_updater.dart';
 import 'package:flutter_chat_demo/services/shared_sticker_share_service.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'home_page.dart';
 import 'login_page.dart';
@@ -152,6 +153,21 @@ class SplashPageState extends State<SplashPage> with SingleTickerProviderStateMi
 
   void _checkSignedIn() async {
     try {
+      // Si el panel "La Mano" cerró la sesión mientras la app estaba cerrada,
+      // forzamos ir al login y limpiamos la bandera.
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('force_logout_pending') == true) {
+        await prefs.setBool('force_logout_pending', false);
+        try {
+          await context.read<AuthProvider>().handleSignOut();
+        } catch (_) {}
+        if (!mounted) return;
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => LoginPage()),
+        );
+        return;
+      }
       final authProvider = context.read<AuthProvider>();
       bool isLoggedIn = await authProvider.isLoggedIn();
       if (!mounted) return;

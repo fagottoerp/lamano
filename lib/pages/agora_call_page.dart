@@ -129,6 +129,9 @@ class _AgoraCallPageState extends State<AgoraCallPage> {
         'startWithVideoMuted': !widget.isVideo,
         'prejoinPageEnabled': false,
         'disableDeepLinking': true,
+        // Picture-in-Picture: permite minimizar la llamada a una ventanita
+        // flotante y seguir usando el chat (como WhatsApp).
+        'pip.enabled': true,
       },
       featureFlags: {
         FeatureFlags.addPeopleEnabled: false,
@@ -245,6 +248,15 @@ class _AgoraCallPageState extends State<AgoraCallPage> {
                   style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
               const Text('Conectando...', style: TextStyle(color: Colors.white60)),
+              const SizedBox(height: 12),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 32),
+                child: Text(
+                  'Pulsa el botón de Inicio para minimizar la llamada y seguir chateando',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white38, fontSize: 12),
+                ),
+              ),
               const SizedBox(height: 24),
               const CircularProgressIndicator(color: Colors.white54),
               const SizedBox(height: 32),

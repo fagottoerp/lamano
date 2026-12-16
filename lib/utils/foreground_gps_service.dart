@@ -16,7 +16,7 @@ const String _prefKeyNickname = 'fg_gps_nickname';
 // foreground interval so GPS (fg+bg combined) uses ~15-20% of the Firestore
 // Spark plan's free daily write quota (20,000 writes/day), leaving ~80%
 // headroom for messaging/typing/presence — see incident notes 2026-10-06.
-const int _backgroundIntervalMs = 40 * 60 * 1000; // 40 minutes
+const int _backgroundIntervalMs = 15 * 60 * 1000; // 15 minutes
 
 // ── Public API ────────────────────────────────────────────────────────────────
 

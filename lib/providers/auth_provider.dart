@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -47,13 +48,35 @@ class AuthProvider extends ChangeNotifier {
       }
 
       if (prefs.getString(FirestoreConstants.id)?.isNotEmpty == true) {
+        unawaited(_reportFirebaseUid(currentUser.uid));
         return true;
       }
 
       await _syncLocalPrefsFromUid(currentUser.uid);
+      unawaited(_reportFirebaseUid(currentUser.uid));
       return true;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Reporta al servidor el UID real de Firebase de este dispositivo, para que
+  /// la web y el servidor armen la misma sala de chat aunque la app siga
+  /// autenticada con una cuenta Firebase antigua.
+  Future<void> _reportFirebaseUid(String uid) async {
+    try {
+      final lamanoId = prefs.getString(FirestoreConstants.lamanoUserId) ?? '';
+      if (lamanoId.isEmpty || lamanoId == '0' || uid.isEmpty) return;
+      // Solo los que chatean desde la app (motoboy 8, operador_delivery 7117)
+      // deben fijar su UID real. Los operadores/admin chatean desde la web con
+      // su cuenta v2 y no deben sobrescribirse.
+      final rol = prefs.getString(FirestoreConstants.rolId) ?? '';
+      if (rol != '8' && rol != '7117') return;
+      await http.get(Uri.parse(
+        '${AppConstants.registerFirebaseUidApiUrl}?user_id=$lamanoId&uid=$uid',
+      )).timeout(const Duration(seconds: 8));
+    } catch (_) {
+      // best-effort
     }
   }
 
@@ -169,6 +192,8 @@ class AuthProvider extends ChangeNotifier {
       }
       await prefs.setString(FirestoreConstants.motoboyPhone, motoboyPhone);
       await prefs.setString(FirestoreConstants.rolId, rolId);
+
+      await _reportFirebaseUid(firebaseUser.uid);
 
       _status = Status.authenticated;
       notifyListeners();

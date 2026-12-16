@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
@@ -65,16 +66,20 @@ class ChatProvider {
   Future<void> sendMessage(String content, int type, String groupChatId,
       String currentUserId, String peerId,
       {Map<String, dynamic>? extras}) async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    // ID único: milisegundo + sufijo aleatorio para que dos mensajes enviados
+    // en el mismo milisegundo NUNCA se sobrescriban (se perdía un mensaje).
+    final docId = '${nowMs}_${Random().nextInt(1000000)}';
     final documentReference = firebaseFirestore
         .collection(FirestoreConstants.pathMessageCollection)
         .doc(groupChatId)
         .collection(groupChatId)
-        .doc(DateTime.now().millisecondsSinceEpoch.toString());
+        .doc(docId);
 
     final messageChat = MessageChat(
       idFrom: currentUserId,
       idTo: peerId,
-      timestamp: DateTime.now().millisecondsSinceEpoch.toString(),
+      timestamp: nowMs.toString(),
       content: content,
       type: type,
     );

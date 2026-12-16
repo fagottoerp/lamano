@@ -24,7 +24,7 @@ import 'package:flutter_chat_demo/pages/stories_page.dart' show StoriesPage, Sto
 import 'package:flutter_chat_demo/pages/admin_group_manage_page.dart';
 import 'package:flutter_chat_demo/pages/contacts_page.dart';
 import 'package:flutter_chat_demo/pages/recent_chats_page.dart';
-import 'package:flutter_chat_demo/pages/mapa_mundis_page.dart';
+import 'package:flutter_chat_demo/widgets/mapa_mantencion.dart';
 import 'motoboy_orders_page.dart';
 import 'temp_chats_page.dart';
 import 'package:geolocator/geolocator.dart';
@@ -61,7 +61,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // clave: senderId, valor: {name, messages: List<String>, notifId: int}
   final Map<String, Map<String, dynamic>> _pendingNotifs = {};
   static const String _notifGroupKey = 'com.lamano.chat.MSG_GROUP';
-  int _selectedTab = 1;
+  // Pestaña "Red" (mapa) oculta para reducir consumo. Poner true para reactivar.
+  static const bool _mostrarRed = false;
+  int get _homeTabIndex => _mostrarRed ? 1 : 0;
+  int _selectedTab = _mostrarRed ? 1 : 0;
   int _orderBadge = 0;
   bool _isMotoboy = false;
   bool _isCaminador = false;
@@ -205,7 +208,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final groupChatId = message.data['groupChatId'] ?? '';
         final senderName = message.data['senderName'] as String? ?? '';
         // If from admin → it's an order notification → increment badge on Mis Órdenes tab
-        final orderTabIndex = 2 + (_canSeeTempChats ? 1 : 0) + (_canSeeCaminadorMenu ? 1 : 0);
+        final orderTabIndex = _homeTabIndex + 1 + (_canSeeTempChats ? 1 : 0) + (_canSeeCaminadorMenu ? 1 : 0);
         if (_isMotoboy && idFrom == AppConstants.adminFirebaseUid && _selectedTab != orderTabIndex) {
           setState(() => _orderBadge++);
         }
@@ -667,8 +670,14 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  bool? _lastPresence;
   Future<void> _setUserPresence(bool isOnline) async {
     if (_authProvider.userFirebaseId?.isNotEmpty != true) return;
+    // Solo escribir cuando la presencia cambia de verdad. Antes cada
+    // resume/pause escribía en /users y, junto con el de main.dart,
+    // duplicaba las escrituras y agotaba la cuota gratuita.
+    if (_lastPresence == isOnline) return;
+    _lastPresence = isOnline;
     try {
       await _homeProvider.updateDataFirestore(
         FirestoreConstants.pathUserCollection,
@@ -812,7 +821,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
     }
 
-    final appBarTitles = <String>['Red de Información Operativa', 'Inicio'];
+    final appBarTitles = <String>[if (_mostrarRed) 'Red de Información Operativa', 'Inicio'];
     if (_canSeeTempChats) appBarTitles.add('Chat Temporales');
     if (_canSeeCaminadorMenu) appBarTitles.add('Caminador');
     if (_isMotoboy) appBarTitles.add('Mis Órdenes');
@@ -847,7 +856,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             icon: Icons.people_outline,
             tooltip: 'Contactos',
             onTap: () {
-              setState(() => _selectedTab = 1);
+              setState(() => _selectedTab = _homeTabIndex);
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const ContactsPage()),
@@ -860,7 +869,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       body: IndexedStack(
         index: _selectedTab,
         children: [
-          const MapaMundisPage(),
+          if (_mostrarRed) const MapaMantencion(),
           _buildHomeBody(),
           if (_canSeeTempChats) const TempChatsPage(),
           if (_canSeeCaminadorMenu) _buildCaminadorTab(),
@@ -873,7 +882,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Widget _buildBottomNav() {
     final items = [
-      {'key': 'mapa_mundis', 'icon': Icons.public_outlined, 'active': Icons.public, 'label': 'Red'},
+      if (_mostrarRed) {'key': 'mapa_mundis', 'icon': Icons.public_outlined, 'active': Icons.public, 'label': 'Red'},
       {'key': 'home', 'icon': Icons.home_outlined, 'active': Icons.home, 'label': 'Inicio'},
       if (_canSeeTempChats) {'key': 'temp', 'icon': Icons.forum_outlined, 'active': Icons.forum, 'label': 'Chat Temp.'},
       if (_canSeeCaminadorMenu) {'key': 'caminador', 'icon': Icons.directions_walk_outlined, 'active': Icons.directions_walk, 'label': 'Caminador'},

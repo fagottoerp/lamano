@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../services/call_service.dart';
@@ -6,7 +7,7 @@ import 'agora_call_page.dart';
 /// Full-screen overlay shown when an incoming call arrives.
 /// Push this as a modal route from home_page when FCM delivers
 /// a data message with type == 'incoming_call'.
-class IncomingCallScreen extends StatelessWidget {
+class IncomingCallScreen extends StatefulWidget {
   static const int _incomingNotifId = 9999;
   final String callId;
   final String callerName;
@@ -23,19 +24,66 @@ class IncomingCallScreen extends StatelessWidget {
     this.isGroup = false,
   });
 
+  @override
+  State<IncomingCallScreen> createState() => _IncomingCallScreenState();
+}
+
+class _IncomingCallScreenState extends State<IncomingCallScreen> {
+  StreamSubscription? _callSub;
+  Timer? _timeoutTimer;
+  bool _closed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Para llamadas 1-a-1: si el que llama cuelga/cancela antes de contestar,
+    // el doc calls/{callId} pasa a 'ended'/'declined' → cerramos esta pantalla
+    // automáticamente en vez de dejarla pegada.
+    if (!widget.isGroup) {
+      _callSub = CallService.watchCall(widget.callId).listen((snap) {
+        final status = (snap.data()?['status'] as String?) ?? '';
+        if (status == 'ended' || status == 'declined') {
+          _closeScreen();
+        }
+      });
+    }
+    // Timeout de seguridad: si nadie contesta en 45s, dejamos de sonar.
+    _timeoutTimer = Timer(const Duration(seconds: 45), () {
+      if (!widget.isGroup) {
+        CallService.declineCall(widget.callId).catchError((_) {});
+      }
+      _closeScreen();
+    });
+  }
+
+  Future<void> _closeScreen() async {
+    if (_closed) return;
+    _closed = true;
+    _callSub?.cancel();
+    _timeoutTimer?.cancel();
+    try {
+      await FlutterLocalNotificationsPlugin()
+          .cancel(id: IncomingCallScreen._incomingNotifId);
+    } catch (_) {}
+    if (mounted) Navigator.of(context).maybePop();
+  }
+
   void _accept(BuildContext context) async {
-    await FlutterLocalNotificationsPlugin().cancel(id: _incomingNotifId);
-    if (!isGroup) await CallService.acceptCall(callId);
+    _callSub?.cancel();
+    _timeoutTimer?.cancel();
+    await FlutterLocalNotificationsPlugin()
+        .cancel(id: IncomingCallScreen._incomingNotifId);
+    if (!widget.isGroup) await CallService.acceptCall(widget.callId);
     if (context.mounted) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => AgoraCallPage(
-            callId: callId,
-            peerName: callerName,
-            peerAvatar: callerAvatar,
-            isVideo: isVideo,
+            callId: widget.callId,
+            peerName: widget.callerName,
+            peerAvatar: widget.callerAvatar,
+            isVideo: widget.isVideo,
             isCaller: false,
-            isGroup: isGroup,
+            isGroup: widget.isGroup,
           ),
         ),
       );
@@ -43,13 +91,28 @@ class IncomingCallScreen extends StatelessWidget {
   }
 
   void _decline(BuildContext context) async {
-    await FlutterLocalNotificationsPlugin().cancel(id: _incomingNotifId);
-    await CallService.declineCall(callId);
+    _callSub?.cancel();
+    _timeoutTimer?.cancel();
+    _closed = true;
+    await FlutterLocalNotificationsPlugin()
+        .cancel(id: IncomingCallScreen._incomingNotifId);
+    await CallService.declineCall(widget.callId);
     if (context.mounted) Navigator.of(context).pop();
   }
 
   @override
+  void dispose() {
+    _callSub?.cancel();
+    _timeoutTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final isVideo = widget.isVideo;
+    final isGroup = widget.isGroup;
+    final callerAvatar = widget.callerAvatar;
+    final callerName = widget.callerName;
     return Scaffold(
       backgroundColor: Colors.black,
       body: Container(

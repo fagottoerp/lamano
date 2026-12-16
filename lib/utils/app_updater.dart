@@ -368,6 +368,13 @@ class AppUpdater {
         // de descargar). No hay nada más que bajar: damos por completa la
         // descarga en vez de anexar el cuerpo de error HTML del 416 al APK.
         if (response.statusCode == 416) {
+          final head = await http.head(Uri.parse(url));
+          final serverSize = int.tryParse(head.headers['content-length'] ?? '') ?? 0;
+          if (serverSize > 0 && existingBytes != serverSize) {
+            // El archivo local no coincide con el servidor: descartarlo y bajar de cero.
+            await file.delete();
+            throw Exception('Archivo local inválido ($existingBytes de $serverSize bytes)');
+          }
           statusNotifier.value = 'Descarga ya completa.';
           progressNotifier.value = 1.0;
           return;
@@ -399,6 +406,12 @@ class AppUpdater {
           }
         }
         await sink.close();
+        // Si el servidor cortó la conexión sin error, el stream termina
+        // antes de tiempo. Lanzamos error para que el bucle reanude por rango
+        // en vez de instalar un APK incompleto ("error al actualizar el paquete").
+        if (total > 0 && received < total) {
+          throw Exception('Descarga incompleta ($received de $total bytes)');
+        }
         return; // Éxito.
       } catch (e) {
         if (attempt >= _maxRetries) {

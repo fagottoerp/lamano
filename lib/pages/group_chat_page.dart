@@ -27,6 +27,7 @@ import 'package:intl/intl.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:gal/gal.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -741,11 +742,14 @@ class _GroupChatPageState extends State<GroupChatPage> {
       {Map<String, dynamic>? extras}) async {
     final groupId = widget.arguments.groupId;
     final ts = DateTime.now().millisecondsSinceEpoch;
+    // ID único: milisegundo + sufijo aleatorio para que dos mensajes del mismo
+    // milisegundo nunca se sobrescriban. El orden usa el campo timestamp.
+    final docId = '${ts}_${Random().nextInt(1000000)}';
     final docRef = FirebaseFirestore.instance
         .collection(FirestoreConstants.pathMessageCollection)
         .doc(groupId)
         .collection(groupId)
-        .doc(ts.toString());
+        .doc(docId);
 
     final data = <String, dynamic>{
       FirestoreConstants.idFrom: _currentUserId,
@@ -1904,13 +1908,23 @@ class _GroupChatPageState extends State<GroupChatPage> {
     try {
       Fluttertoast.showToast(msg: 'Descargando...');
       final response = await http.get(Uri.parse(url));
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
       final ext = isVideo ? 'mp4' : 'jpg';
       final fileName = 'lamano_${DateTime.now().millisecondsSinceEpoch}.$ext';
-      final dir = Directory('/storage/emulated/0/Download');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      final file = File('${dir.path}/$fileName');
+      final tmp = await getTemporaryDirectory();
+      final file = File('${tmp.path}/$fileName');
       await file.writeAsBytes(response.bodyBytes);
-      Fluttertoast.showToast(msg: 'Guardado en Downloads: $fileName');
+      if (!await Gal.hasAccess()) {
+        await Gal.requestAccess();
+      }
+      if (isVideo) {
+        await Gal.putVideo(file.path, album: 'La Mano');
+      } else {
+        await Gal.putImage(file.path, album: 'La Mano');
+      }
+      Fluttertoast.showToast(msg: 'Guardado en la galería');
     } catch (e) {
       Fluttertoast.showToast(msg: 'Error al descargar');
     }
@@ -2430,8 +2444,13 @@ class _GroupChatPageState extends State<GroupChatPage> {
                 || _nick == 'admin';
             // radio status (set by GroupRadioService)
             final radio = data?['radio_status'] as Map<String, dynamic>?;
-            final radioCount = (radio?['connectedCount'] as int?) ?? 0;
-            final radioActive = (radio?['active'] as bool?) ?? false;
+            // Si el heartbeat dejó de refrescar (crash/cierre), tratar como
+            // inactivo para no mostrar un "N en radio" fantasma pegado.
+            final radioLastSeen = (radio?['lastSeen'] as int?) ?? 0;
+            final radioStale = DateTime.now().millisecondsSinceEpoch - radioLastSeen >
+                10 * 60 * 1000;
+            final radioCount = radioStale ? 0 : ((radio?['connectedCount'] as int?) ?? 0);
+            final radioActive = radioStale ? false : ((radio?['active'] as bool?) ?? false);
             return Row(
               children: [
                 GestureDetector(
@@ -2659,6 +2678,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
                         ),
                       ),
                     ),
+                  _buildEncryptionBanner(),
                   _buildListMessage(),
                   _buildInput(),
                 ],
@@ -2666,6 +2686,35 @@ class _GroupChatPageState extends State<GroupChatPage> {
               Positioned(child: _isLoading ? LoadingView() : const SizedBox.shrink()),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEncryptionBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+      alignment: Alignment.center,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF3C4),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(Icons.lock, size: 13, color: Color(0xFF8A6D00)),
+            SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                'Los mensajes de este grupo están cifrados de extremo a extremo.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFF8A6D00), fontSize: 11, height: 1.3),
+              ),
+            ),
+          ],
         ),
       ),
     );

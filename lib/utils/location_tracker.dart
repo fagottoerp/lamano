@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geolocator_android/geolocator_android.dart';
 import 'package:geolocator_apple/geolocator_apple.dart';
@@ -40,12 +41,16 @@ class LocationTracker {
   // 2026-10-06. Re-check this math if the active user base grows
   // significantly (recompute: users * 0.30 * (60/7) + users * 0.70 *
   // (60/40), writes/hour, * 24 for a day).
-  static const Duration _heartbeatInterval = Duration(minutes: 7);
-  static const int _distanceFilterMeters = 15;
+  static const Duration _heartbeatInterval = Duration(minutes: 15);
+  static const int _distanceFilterMeters = 25;
 
   StreamSubscription<Position>? _sub;
   Timer? _heartbeat;
   Position? _lastPos;
+  DateTime? _lastWriteAt;
+  // GPS automático: como mucho 1 escritura por hora por usuario. El botón
+  // "Presente" usa markPresent() para escribir al instante saltando este tope.
+  static const Duration _minWriteGap = Duration(minutes: 15);
   String? _userId;
   String? _nickname;
   bool _running = false;
@@ -211,6 +216,15 @@ class LocationTracker {
   }
 
   Future<void> _write(String userId, String nickname, Position pos) async {
+    final now = DateTime.now();
+    if (_lastWriteAt != null && now.difference(_lastWriteAt!) < _minWriteGap) return;
+    _lastWriteAt = now;
+    await _writeNow(userId, nickname, pos);
+  }
+
+  /// Escritura inmediata saltando el tope de 1 hora. La usa el botón
+  /// "Presente" para marcar el punto del usuario en el momento.
+  Future<void> _writeNow(String userId, String nickname, Position pos) async {
     try {
       await FirebaseFirestore.instance.collection('users_locations').doc(userId).set({
         'lat': pos.latitude,
@@ -223,6 +237,32 @@ class LocationTracker {
       }, SetOptions(merge: true));
     } catch (_) {
       // Network blip — next heartbeat will retry.
+    }
+  }
+
+  /// Botón "Presente": toma la posición actual y la escribe de inmediato,
+  /// sin esperar el ciclo automático de 1 hora. Devuelve true si marcó punto.
+  Future<bool> markPresent() async {
+    final userId = _userId ?? FirebaseAuth.instance.currentUser?.uid;
+    if (userId == null) return false;
+    final nickname = _nickname ?? 'Usuario';
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      ).timeout(const Duration(seconds: 10));
+      _lastPos = pos;
+      _lastWriteAt = DateTime.now();
+      await _writeNow(userId, nickname, pos);
+      return true;
+    } catch (_) {
+      final pos = _lastPos;
+      if (pos != null) {
+        _lastWriteAt = DateTime.now();
+        await _writeNow(userId, nickname, pos);
+        return true;
+      }
+      await _writePresenceOnly(userId, nickname);
+      return false;
     }
   }
 

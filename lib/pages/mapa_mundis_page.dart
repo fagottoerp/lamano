@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import 'package:flutter_chat_demo/constants/constants.dart';
+import 'package:flutter_chat_demo/utils/polling_stream.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -1281,11 +1282,10 @@ class _MapaMundisPageState extends State<MapaMundisPage>
 
   void _listenGeoZones() {
     _zonesSub?.cancel();
-    _zonesSub = _firestore
-        .collection(_geoZonesCollection)
-        .where('status', isEqualTo: 'active')
-        .snapshots()
-        .listen((snap) {
+    _zonesSub = pollQuery(
+          _firestore.collection(_geoZonesCollection).where('status', isEqualTo: 'active'),
+          const Duration(seconds: 60),
+        ).listen((snap) {
       if (!mounted) return;
       final zones = snap.docs
           .map(_GeoZone.fromDoc)
@@ -1299,7 +1299,10 @@ class _MapaMundisPageState extends State<MapaMundisPage>
 
   void _listenSafePlaces() {
     _safePlacesSub?.cancel();
-    _safePlacesSub = _firestore.collection(_safePlacesCollection).where('status', isEqualTo: 'active').snapshots().listen((snap) {
+    _safePlacesSub = pollQuery(
+      _firestore.collection(_safePlacesCollection).where('status', isEqualTo: 'active'),
+      const Duration(seconds: 60),
+    ).listen((snap) {
       if (!mounted) return;
       final list = <_SafePlace>[];
       for (final doc in snap.docs) {
@@ -1313,10 +1316,10 @@ class _MapaMundisPageState extends State<MapaMundisPage>
 
   void _listenWazePoliceControls() {
     _wazeControlsSub?.cancel();
-    _wazeControlsSub = _firestore
-        .collection('waze_police_markers')
-        .snapshots()
-        .listen((snap) {
+    _wazeControlsSub = pollQuery(
+          _firestore.collection('waze_police_markers'),
+          const Duration(seconds: 60),
+        ).listen((snap) {
       if (!mounted) return;
       final now = DateTime.now().millisecondsSinceEpoch;
       final thirtyMinAgo = now - (30 * 60 * 1000);
@@ -1453,10 +1456,12 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       return;
     }
 
-    _allUsersLocationsSub = _firestore
-        .collection('users_locations')
-        .snapshots()
-        .listen((snap) {
+    _allUsersLocationsSub = pollQueryBuilder(
+      () => _firestore
+          .collection('users_locations')
+          .where('updatedAt', isGreaterThan: DateTime.now().millisecondsSinceEpoch - const Duration(hours: 24).inMilliseconds),
+      const Duration(seconds: 30),
+    ).listen((snap) {
       if (!mounted) return;
 
       final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';

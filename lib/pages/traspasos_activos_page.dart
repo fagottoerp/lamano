@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -68,6 +69,122 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
     } catch (e) {
       debugPrint('Error fetching traspasos: $e');
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Formulario de gasto de misión: tipo, monto, comentario y comprobante.
+  /// Envía a api_add_expense_traspaso.php (queda pendiente de aprobación admin).
+  Future<void> _registrarGasto(Map<String, dynamic> traspaso) async {
+    final traspasoId = traspaso['id'].toString();
+    final montoCtrl = TextEditingController();
+    final comentarioCtrl = TextEditingController();
+    String tipo = 'bencina';
+    XFile? foto;
+    bool enviando = false;
+    final enviado = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          return AlertDialog(
+            title: const Text('Registrar gasto'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: tipo,
+                    decoration: const InputDecoration(labelText: 'Tipo'),
+                    items: const [
+                      DropdownMenuItem(value: 'bencina', child: Text('Bencina')),
+                      DropdownMenuItem(value: 'peaje', child: Text('Peaje')),
+                      DropdownMenuItem(value: 'otros', child: Text('Otros')),
+                    ],
+                    onChanged: (v) => setDlg(() => tipo = v ?? 'bencina'),
+                  ),
+                  TextField(
+                    controller: montoCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Monto (CLP)'),
+                  ),
+                  TextField(
+                    controller: comentarioCtrl,
+                    decoration: const InputDecoration(labelText: 'Comentario (opcional)'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.photo_camera, size: 16),
+                    label: Text(foto == null ? 'Tomar / elegir comprobante' : 'Comprobante listo'),
+                    onPressed: () async {
+                      final f = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 80);
+                      if (f != null) setDlg(() => foto = f);
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+              ElevatedButton(
+                onPressed: () async {
+                  final monto = double.tryParse(montoCtrl.text.trim()) ?? 0;
+                  if (monto <= 0 || foto == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text('Ingresa un monto y el comprobante'),
+                      backgroundColor: Colors.red,
+                    ));
+                    return;
+                  }
+                  if (enviando) return;
+                  enviando = true;
+                  try {
+                    final req = http.MultipartRequest(
+                      'POST',
+                      Uri.parse('http://93.127.135.73/lamano/api_add_expense_traspaso.php'),
+                    )
+                      ..fields['traspaso_id'] = traspasoId
+                      ..fields['usuario_id'] = _userId
+                      ..fields['tipo'] = tipo
+                      ..fields['monto'] = monto.toStringAsFixed(0)
+                      ..fields['comentario'] = comentarioCtrl.text.trim();
+                    req.files.add(await http.MultipartFile.fromPath('foto_boucher', foto!.path));
+                    final resp = await req.send().timeout(const Duration(seconds: 60));
+                    final body = jsonDecode(await resp.stream.bytesToString()) as Map<String, dynamic>;
+                    if (body['success'] == true) {
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    } else {
+                      if (ctx.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(body['error']?.toString() ?? 'Error al registrar'),
+                          backgroundColor: Colors.red,
+                        ));
+                      }
+                    }
+                  } catch (e) {
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Sin conexión o error de servidor'),
+                        backgroundColor: Colors.red,
+                      ));
+                    }
+                  } finally {
+                    enviando = false;
+                  }
+                },
+                child: const Text('Enviar'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    montoCtrl.dispose();
+    comentarioCtrl.dispose();
+    if (enviado == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Gasto registrado, pendiente de aprobación'),
+        backgroundColor: Colors.green,
+      ));
     }
   }
 
@@ -398,6 +515,20 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                       padding: const EdgeInsets.symmetric(vertical: 10),
                                     ),
                                     onPressed: () => _openTraspasoGroup(t),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                    icon: const Icon(Icons.receipt_long, size: 16),
+                                    label: const Text('Registrar gasto'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.green,
+                                      side: const BorderSide(color: Colors.green),
+                                      padding: const EdgeInsets.symmetric(vertical: 10),
+                                    ),
+                                    onPressed: () => _registrarGasto(t),
                                   ),
                                 ),
                               ],

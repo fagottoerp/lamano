@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:gal/gal.dart';
 import 'package:video_player/video_player.dart';
 
 class FullVideoPage extends StatefulWidget {
@@ -21,12 +23,18 @@ class _FullVideoPageState extends State<FullVideoPage> {
     try {
       Fluttertoast.showToast(msg: 'Descargando video...');
       final response = await http.get(Uri.parse(widget.url));
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
       final fileName = 'lamano_${DateTime.now().millisecondsSinceEpoch}.mp4';
-      final dir = Directory('/storage/emulated/0/Download');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      final file = File('${dir.path}/$fileName');
+      final tmp = await getTemporaryDirectory();
+      final file = File('${tmp.path}/$fileName');
       await file.writeAsBytes(response.bodyBytes);
-      Fluttertoast.showToast(msg: 'Video guardado en Downloads');
+      if (!await Gal.hasAccess()) {
+        await Gal.requestAccess();
+      }
+      await Gal.putVideo(file.path, album: 'La Mano');
+      Fluttertoast.showToast(msg: 'Video guardado en la galería');
     } catch (e) {
       Fluttertoast.showToast(msg: 'Error al descargar');
     }
