@@ -594,7 +594,7 @@ class _EditMembersSheetState extends State<_EditMembersSheet> {
                           dense: true,
                           value: inGroup,
                           onChanged: (v) {
-                            if (isMe) return; // admin siempre queda
+                            if (isMe && inGroup) return; // el admin no puede quitarse a sí mismo
                             setState(() {
                               if (v == true) {
                                 _selected.add(uid);

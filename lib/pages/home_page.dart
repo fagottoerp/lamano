@@ -110,7 +110,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final lamanoUserId = _authProvider.prefs.getString(FirestoreConstants.lamanoUserId) ?? '';
     final roleLower = role.toLowerCase();
     _isCaminador = roleLower == 'caminador';
-    _isMotoboy = roleLower.contains('motoboy') || roleLower.contains('caminador');
+    _isMotoboy = roleLower.contains('motoboy') ||
+        roleLower.contains('caminador') ||
+        roleLower == 'operador_delivery';
     _isAdmin = rolId == '1' ||
       roleLower.contains('admin') ||
       _currentUserId == AppConstants.adminFirebaseUid;
