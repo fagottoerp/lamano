@@ -15,8 +15,7 @@ class FirestoreConstants {
   static const content = "content";
   static const type = "type";
   static const lamanoUserId = "lamanoUserId";
+  static const lamanoFirebaseUid = "lamanoFirebaseUid";
   static const motoboyPhone = "motoboyPhone";
   static const rolId = "lamanoRolId";
-  static const pathGroupLocations = "group_locations";
-  static const pathLiveLocations = "live_locations";
 }

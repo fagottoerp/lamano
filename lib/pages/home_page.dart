@@ -11,7 +11,6 @@ import 'package:flutter_chat_demo/constants/constants.dart';
 import 'package:flutter_chat_demo/models/models.dart';
 import 'package:flutter_chat_demo/providers/providers.dart';
 import 'package:flutter_chat_demo/utils/app_updater.dart';
-import 'package:flutter_chat_demo/utils/foreground_gps_service.dart';
 import 'package:flutter_chat_demo/utils/location_tracker.dart';
 
 import 'package:flutter_chat_demo/utils/panic_alert_service.dart';
@@ -20,9 +19,9 @@ import 'package:flutter_chat_demo/pages/chat_page.dart' show ChatPage, ChatPageA
 import 'package:flutter_chat_demo/pages/group_chat_page.dart';
 import 'package:flutter_chat_demo/pages/login_page.dart';
 import 'package:flutter_chat_demo/pages/settings_page.dart';
-import 'package:flutter_chat_demo/pages/stories_page.dart' show StoriesPage, StoryViewPage;
 import 'package:flutter_chat_demo/pages/admin_group_manage_page.dart';
 import 'package:flutter_chat_demo/pages/contacts_page.dart';
+import 'package:flutter_chat_demo/pages/traspasos_activos_page.dart';
 import 'package:flutter_chat_demo/pages/recent_chats_page.dart';
 import 'package:flutter_chat_demo/widgets/mapa_mantencion.dart';
 import 'motoboy_orders_page.dart';
@@ -32,7 +31,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'shift_open_close_page.dart';
 import 'incoming_call_screen.dart';
 import 'agora_call_page.dart';
@@ -126,7 +124,6 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       // Start continuous GPS tracking for admin panel
       final nickname = _authProvider.prefs.getString(FirestoreConstants.nickname) ?? 'Usuario';
       LocationTracker.instance.start(_currentUserId, nickname);
-      startForegroundGps(_currentUserId, nickname);
       _checkGpsGate();
       if (_isShiftUser) {
         _checkShiftLock();
@@ -830,9 +827,14 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        title: Text(
-          appBarTitles[_selectedTab],
-          style: const TextStyle(color: ColorConstants.textPrimary, fontWeight: FontWeight.w700),
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              appBarTitles[_selectedTab],
+              style: const TextStyle(color: ColorConstants.textPrimary, fontWeight: FontWeight.w700),
+            ),
+          ],
         ),
         centerTitle: true,
         actions: [
@@ -847,11 +849,27 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _buildTopAction(
               icon: Icons.group_add_outlined,
               tooltip: 'Administrar grupos',
+              label: 'Crear grupo',
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const AdminGroupManagePage()),
               ),
             ),
+          _buildTopAction(
+            icon: Icons.swap_horiz_rounded,
+            tooltip: 'Traspasos',
+            label: 'Traspaso',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TraspasosActivosPage()),
+            ),
+          ),
+          _buildTopAction(
+            icon: Icons.system_update_alt_rounded,
+            tooltip: 'Actualizaciones',
+            label: 'Actualizaciones',
+            onTap: () => AppUpdater.showVersionSheet(context),
+          ),
           _buildTopAction(
             icon: Icons.people_outline,
             tooltip: 'Contactos',
@@ -1020,19 +1038,48 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildTopAction({required IconData icon, required String tooltip, required VoidCallback onTap}) {
+  Widget _buildTopAction({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    String? label,
+  }) {
+    final iconColor = const Color(0xFF22C58B);
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
       decoration: BoxDecoration(
         color: const Color(0xFFE7F7F1),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: IconButton(
-        icon: Icon(icon, color: const Color(0xFF22C58B), size: 20),
-        tooltip: tooltip,
-        splashRadius: 18,
-        onPressed: onTap,
-      ),
+      child: label == null
+          ? IconButton(
+              icon: Icon(icon, color: iconColor, size: 20),
+              tooltip: tooltip,
+              splashRadius: 18,
+              onPressed: onTap,
+            )
+          : InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, color: iconColor, size: 20),
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF22C58B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 
@@ -1196,48 +1243,52 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return Container(
       color: ColorConstants.bgApp,
       child: SafeArea(
-        child: ListView(
+        child: Padding(
           padding: const EdgeInsets.all(14),
-          children: [
-            const SizedBox(height: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 12),
 
-            // ── Grupos ────────────────────────────────────────
-            Row(
-              children: const [
-                Icon(Icons.group_outlined, color: ColorConstants.themeColor, size: 18),
-                SizedBox(width: 6),
-                Text('Grupos',
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: ColorConstants.textPrimary,
-                        letterSpacing: 0.3)),
-              ],
-            ),
-            const SizedBox(height: 10),
-            _buildGroupsSection(),
+              // ── Grupos ────────────────────────────────────────
+              Row(
+                children: const [
+                  Icon(Icons.group_outlined, color: ColorConstants.themeColor, size: 18),
+                  SizedBox(width: 6),
+                  Text('Grupos',
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: ColorConstants.textPrimary,
+                          letterSpacing: 0.3)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              // Grupos ocupan solo lo que necesitan (con scroll propio si son muchos)
+              Flexible(
+                child: SingleChildScrollView(child: _buildGroupsSection()),
+              ),
 
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
 
-            // ── Chats (siempre debajo de grupos, estilo WhatsApp) ───────────
-            Row(
-              children: const [
-                Icon(Icons.chat_bubble_outline, color: ColorConstants.themeColor, size: 18),
-                SizedBox(width: 6),
-                Text('Chats',
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: ColorConstants.textPrimary,
-                        letterSpacing: 0.3)),
-              ],
-            ),
-            const SizedBox(height: 10),
-            const RecentChatsPage(embedded: true),
-
-            // ── Panel alertas de pánico (solo admin, debajo de grupos) ──
-            // Alertas ahora solo en top bar de mapa_mundis_page
-          ],
+              // ── Chats (siempre debajo de grupos, estilo WhatsApp) ───────────
+              Row(
+                children: const [
+                  Icon(Icons.chat_bubble_outline, color: ColorConstants.themeColor, size: 18),
+                  SizedBox(width: 6),
+                  Text('Chats',
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: ColorConstants.textPrimary,
+                          letterSpacing: 0.3)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              // Lista perezosa: solo se construyen los chats visibles
+              const Expanded(child: RecentChatsPage()),
+            ],
+          ),
         ),
       ),
     );
@@ -1245,373 +1296,6 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Widget _buildCaminadorTab() {
     return CaminadorPage(isAdmin: _isAdmin, isCaminador: _isCaminador);
-  }
-
-  Widget _buildStoriesTab() {
-    return SafeArea(
-      child: StoriesPage(
-        currentUserId: _currentUserId,
-        currentNickname: _authProvider.prefs.getString(FirestoreConstants.nickname) ?? 'Usuario',
-      ),
-    );
-  }
-
-  Widget _buildStatusBubblesRow() {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('stories')
-          .where('expiresAt', isGreaterThan: now)
-          .orderBy('expiresAt', descending: true)
-          .snapshots(),
-      builder: (_, snap) {
-        // Agrupar otros usuarios (max 4)
-        final Map<String, Map<String, dynamic>> byUser = {};
-        if (snap.hasData) {
-          for (final doc in snap.data!.docs) {
-            final d = doc.data() as Map<String, dynamic>;
-            final uid = d['userId'] as String? ?? '';
-            if (uid != _currentUserId) {
-              byUser.putIfAbsent(uid, () => d);
-            }
-          }
-        }
-
-        final entries = byUser.entries.take(4).toList();
-        final hasAnyStory = entries.isNotEmpty;
-
-        if (!hasAnyStory) {
-          return const SizedBox.shrink();
-        }
-
-        return SizedBox(
-          height: 84,
-          child: Row(
-            children: [
-              // Burbujas de usuarios con estados
-              ...entries.map((e) {
-                final uid = e.key;
-                final data = e.value;
-                final nickname = data['nickname'] as String? ?? 'Usuario';
-                final allDocs = snap.data!.docs.where((d) => (d.data() as Map)['userId'] == uid).toList();
-                final allViewed = allDocs.every((d) {
-                  final views = (d.data() as Map)['views'] as List? ?? [];
-                  return views.contains(_currentUserId);
-                });
-                // Get avatar from users collection via StreamBuilder would be complex;
-                // use initials avatar instead
-                final initials = nickname.isNotEmpty ? nickname[0].toUpperCase() : '?';
-                return Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: GestureDetector(
-                    onTap: () {
-                      Navigator.push(context, MaterialPageRoute(
-                        builder: (_) => StoryViewPage(stories: allDocs, currentUserId: _currentUserId),
-                      ));
-                    },
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 52,
-                          height: 52,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: allViewed
-                                ? null
-                                : const LinearGradient(
-                                    colors: [Color(0xFF00E65A), Color(0xFF00B347)],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight),
-                            border: allViewed
-                                ? Border.all(color: ColorConstants.greyColor, width: 2)
-                                : null,
-                            color: allViewed ? ColorConstants.surfaceLight : null,
-                          ),
-                          padding: const EdgeInsets.all(2.5),
-                          child: CircleAvatar(
-                            backgroundColor: ColorConstants.primaryColor.withOpacity(0.15),
-                            child: Text(initials,
-                                style: const TextStyle(
-                                    color: ColorConstants.primaryColor,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 18)),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          nickname.length > 7 ? '${nickname.substring(0, 6)}…' : nickname,
-                          style: const TextStyle(fontSize: 10, color: ColorConstants.textPrimary),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildStoriesSection() {
-    return SizedBox(
-      height: 96,
-      child: StoriesPage(
-        currentUserId: _currentUserId,
-        currentNickname: _authProvider.prefs.getString(FirestoreConstants.nickname) ?? 'Usuario',
-      ),
-    );
-  }
-
-  Widget _buildAnnouncementsSection() {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('announcements')
-          .orderBy('timestamp', descending: true)
-          .limit(20)
-          .snapshots(),
-      builder: (_, snapshot) {
-        if (!snapshot.hasData) {
-          return const Center(
-              child: CircularProgressIndicator(color: ColorConstants.themeColor));
-        }
-        final docs = snapshot.data!.docs;
-        if (docs.isEmpty) {
-          return Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-                color: ColorConstants.greyColor2,
-                borderRadius: BorderRadius.circular(12)),
-            child: const Text(
-              'No hay anuncios por ahora.\nLos administradores publicarán noticias aquí.',
-              style: TextStyle(color: ColorConstants.greyColor, fontSize: 13),
-              textAlign: TextAlign.center,
-            ),
-          );
-        }
-        return Column(
-          children: docs.map((doc) {
-            final data = doc.data() as Map<String, dynamic>;
-            final title = data['title'] as String? ?? '';
-            final body = data['body'] as String? ?? '';
-            final ts = data['timestamp'] as int? ?? 0;
-            final author = data['authorName'] as String? ?? '';
-            final pinned = data['pinned'] as bool? ?? false;
-            final date = ts > 0
-                ? DateTime.fromMillisecondsSinceEpoch(ts)
-                : null;
-            return Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              elevation: pinned ? 3 : 1,
-              child: ListTile(
-                leading: Icon(
-                    pinned ? Icons.push_pin : Icons.article_outlined,
-                    color: pinned ? Colors.orange : ColorConstants.primaryColor),
-                title: Text(title,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: ColorConstants.primaryColor)),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (body.isNotEmpty) Text(body, maxLines: 3, overflow: TextOverflow.ellipsis),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${author.isNotEmpty ? '$author · ' : ''}${date != null ? '${date.day}/${date.month}/${date.year}' : ''}',
-                      style: const TextStyle(fontSize: 11, color: ColorConstants.greyColor),
-                    ),
-                  ],
-                ),
-                isThreeLine: true,
-              ),
-            );
-          }).toList(),
-        );
-      },
-    );
-  }
-
-  // ── Panel de alertas de pánico ────────────────────────────────────────────
-  Widget _buildPanicAlertsSection() {
-    return KeyedSubtree(
-      key: const ValueKey('panic_panel'),
-      child: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('panic_alerts')
-            .orderBy('timestamp', descending: true)
-            .limit(20)
-            .snapshots(),
-        builder: (_, snapshot) {
-          final docs = snapshot.data?.docs ?? [];
-
-          return Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFF1A0A0A),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.red.shade800, width: 1.5),
-            ),
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Header
-                Row(
-                  children: [
-                    const Icon(Icons.warning_amber_rounded, color: Colors.redAccent, size: 20),
-                    const SizedBox(width: 6),
-                    const Expanded(
-                      child: Text(
-                        'ALERTAS DE EMERGENCIA',
-                        style: TextStyle(
-                          color: Colors.redAccent,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                          letterSpacing: 1,
-                        ),
-                      ),
-                    ),
-                    if (docs.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.red,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          '${docs.length}',
-                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                  ],
-                ),
-                const Divider(color: Colors.red, height: 14),
-
-                if (!snapshot.hasData)
-                  const Center(child: Padding(
-                    padding: EdgeInsets.all(8),
-                    child: CircularProgressIndicator(color: Colors.red, strokeWidth: 2),
-                  ))
-                else if (docs.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text(
-                      '✅  Sin alertas activas',
-                      style: TextStyle(color: Colors.white54, fontSize: 13),
-                    ),
-                  )
-                else
-                  ...docs.map((doc) {
-                    final data = doc.data() as Map<String, dynamic>;
-                    final type = data['type'] as String? ?? '';
-                    final userName = data['userName'] as String? ?? 'Usuario';
-                    final ts = data['timestamp'] as int? ?? 0;
-                    final lat = (data['lat'] as num?)?.toDouble();
-                    final lng = (data['lng'] as num?)?.toDouble();
-                    final hasGps = lat != null && lng != null;
-                    final isPolice = type == 'ALERTA_POLICIAL';
-                    final dt = ts > 0 ? DateTime.fromMillisecondsSinceEpoch(ts) : null;
-                    final timeStr = dt != null
-                        ? '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}'
-                        : '';
-
-                    return GestureDetector(
-                      onTap: hasGps
-                          ? () async {
-                              final uri = Uri.parse(
-                                  'https://www.google.com/maps/search/?api=1&query=$lat,$lng');
-                              if (await canLaunchUrl(uri)) {
-                                await launchUrl(uri, mode: LaunchMode.externalApplication);
-                              }
-                            }
-                          : null,
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: isPolice ? const Color(0xFF0D1B3E) : const Color(0xFF3E0D0D),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: isPolice ? const Color(0xFF1565C0) : const Color(0xFFB71C1C),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              isPolice ? Icons.local_police : Icons.gpp_bad,
-                              color: isPolice ? Colors.blue[300] : Colors.red[300],
-                              size: 22,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    isPolice ? '🚨 ALERTA POLICIAL' : '🔴 ALERTA ROBO',
-                                    style: TextStyle(
-                                      color: isPolice ? Colors.blue[200] : Colors.red[200],
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                  Row(
-                                    children: [
-                                      Text(userName,
-                                          style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w600,
-                                              fontSize: 12)),
-                                      if (timeStr.isNotEmpty) ...[
-                                        const SizedBox(width: 6),
-                                        Text(timeStr,
-                                            style: const TextStyle(
-                                                color: Colors.white54, fontSize: 10)),
-                                      ],
-                                      if (hasGps) ...[
-                                        const SizedBox(width: 6),
-                                        const Icon(Icons.location_on,
-                                            size: 12, color: Colors.greenAccent),
-                                      ] else ...[
-                                        const SizedBox(width: 6),
-                                        const Text('Sin GPS',
-                                            style: TextStyle(
-                                                color: Colors.white38, fontSize: 10)),
-                                      ],
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            // Delete button
-                            IconButton(
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                              icon: const Icon(Icons.check_circle_outline,
-                                  color: Colors.greenAccent, size: 18),
-                              tooltip: 'Marcar atendida',
-                              onPressed: () {
-                                FirebaseFirestore.instance
-                                    .collection('panic_alerts')
-                                    .doc(doc.id)
-                                    .delete()
-                                    .catchError((_) {});
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }).toList(),
-              ],
-            ),
-          );
-        },
-      ),
-    );
   }
 
   String _formatChatTime(int ts) {
@@ -1900,7 +1584,6 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _panicAlertService?.stop();
     _setUserPresence(false);
     LocationTracker.instance.stop(_currentUserId);
-    stopForegroundGps(_currentUserId);
     _btnClearController.close();
     _tokenRefreshSubscription?.cancel();
     super.dispose();

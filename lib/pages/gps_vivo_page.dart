@@ -15,8 +15,8 @@ import 'package:flutter_chat_demo/constants/constants.dart';
 import 'package:flutter_chat_demo/utils/location_tracker.dart';
 import 'package:flutter_chat_demo/providers/auth_provider.dart' as app_auth;
 import 'package:flutter_chat_demo/providers/chat_provider.dart';
+import 'package:flutter_chat_demo/services/gps_ws_service.dart';
 import 'package:flutter_chat_demo/services/live_location_service.dart';
-import 'package:flutter_chat_demo/utils/polling_stream.dart';
 import 'package:flutter_chat_demo/widgets/theme_widgets.dart';
 
 class GpsVivoPage extends StatefulWidget {
@@ -114,34 +114,20 @@ class _GpsVivoPageState extends State<GpsVivoPage> {
                 ),
               ],
             ),
-            body: StreamBuilder<QuerySnapshot>(
-              stream: pollQueryBuilder(
-                () => FirebaseFirestore.instance
-                    .collection('users_locations')
-                    .where('updatedAt', isGreaterThan: DateTime.now().millisecondsSinceEpoch - const Duration(hours: 24).inMilliseconds),
-                const Duration(seconds: 30),
-              ),
-              builder: (context, snap) {
-          if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
-            return const Center(child: CircularProgressIndicator(color: ColorConstants.primaryColor));
-          }
+            body: ValueListenableBuilder<Map<int, Map<String, dynamic>>>(
+              valueListenable: GpsWsService.instance.positions,
+              builder: (context, positions, _) {
           final users = <_UserLocation>[];
-          if (snap.hasData) {
-            for (final doc in snap.data!.docs) {
-              final data = doc.data() as Map<String, dynamic>;
-              final lat = (data['lat'] as num?)?.toDouble();
-              final lng = (data['lng'] as num?)?.toDouble();
-              if (lat == null || lng == null) continue;
-              users.add(_UserLocation(
-                uid: doc.id,
-                nickname: data['nickname'] as String? ?? 'Usuario',
-                photoUrl: data['photoUrl'] as String? ?? '',
-                lat: lat,
-                lng: lng,
-                updatedAt: data['updatedAt'] as int? ?? 0,
-                online: data['online'] as bool? ?? false,
-              ));
-            }
+          for (final p in positions.values) {
+            users.add(_UserLocation(
+              uid: '${p['user_id']}',
+              nickname: p['name'] as String? ?? 'Usuario',
+              photoUrl: '',
+              lat: (p['lat'] as num).toDouble(),
+              lng: (p['lng'] as num).toDouble(),
+              updatedAt: (p['ts'] as num?)?.toInt() ?? 0,
+              online: true,
+            ));
           }
 
           // Default center: Chile

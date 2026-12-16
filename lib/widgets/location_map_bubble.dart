@@ -1,3 +1,5 @@
+import 'package:flutter_chat_demo/services/gps_ws_service.dart';
+import 'package:flutter_chat_demo/services/live_location_service.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -38,13 +40,10 @@ class LocationMapBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (live) {
-      return StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection(FirestoreConstants.pathLiveLocations)
-            .doc(payload)
-            .snapshots(),
-        builder: (_, snap) {
-          final data = snap.data?.data() as Map<String, dynamic>?;
+      return ValueListenableBuilder<Map<int, Map<String, dynamic>>>(
+        valueListenable: GpsWsService.instance.positions,
+        builder: (_, __, ___) {
+          final data = liveLocationData(payload);
           final active = data?['active'] as bool? ?? false;
           final lat = (data?['lat'] as num?)?.toDouble();
           final lng = (data?['lng'] as num?)?.toDouble();

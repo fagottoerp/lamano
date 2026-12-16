@@ -1,3 +1,5 @@
+import 'package:flutter_chat_demo/services/gps_ws_service.dart';
+import 'package:flutter_chat_demo/services/live_location_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -11,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_chat_demo/constants/constants.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter_chat_demo/models/models.dart';
 import 'package:flutter_chat_demo/pages/pages.dart';
 import 'package:flutter_chat_demo/providers/providers.dart';
@@ -56,8 +59,8 @@ class ChatPageState extends State<ChatPage> {
   bool _autoGreetingSent = false; // prevent duplicate greeting
   bool _viewerIsAgente = false;   // true if current user can see GPS
   bool _gpsBannerExpanded = true;   // toggle hide/show GPS map banner
-  Map<String, dynamic>? _motoGps; // live GPS data from Firestore
-  StreamSubscription<DocumentSnapshot>? _gpsSub;
+  Map<String, dynamic>? _motoGps; // live GPS data (WebSocket)
+  String _motoPeerId = '';
 
   File? _imageFile;
   bool _isLoading = false;
@@ -100,6 +103,7 @@ class ChatPageState extends State<ChatPage> {
   StreamSubscription<DocumentSnapshot>? _peerUserSub;
   Timer? _typingTimer;
   bool _isCurrentlyMarkedTyping = false;
+  DateTime _lastTypingWrite = DateTime.fromMillisecondsSinceEpoch(0);
   String _peerAvatarUrl = '';
 
   // Mute
@@ -240,13 +244,17 @@ class ChatPageState extends State<ChatPage> {
   // UNA VEZ al empezar a escribir (transición false->true); mientras el
   // usuario sigue tecleando solo reiniciamos el timer local de apagado, sin
   // volver a tocar Firestore hasta que realmente deja de escribir 5s.
+  // El receptor considera el "escribiendo" vencido a los 10 s, así que mientras
+  // se sigue tecleando se refresca `ts` cada 4 s (máximo una escritura por 4 s).
   void _onTypingChanged(String val) {
     final isTyping = val.isNotEmpty;
     _typingTimer?.cancel();
 
     if (isTyping) {
-      if (!_isCurrentlyMarkedTyping) {
+      final now = DateTime.now();
+      if (!_isCurrentlyMarkedTyping || now.difference(_lastTypingWrite) > const Duration(seconds: 4)) {
         _isCurrentlyMarkedTyping = true;
+        _lastTypingWrite = now;
         _chatProvider.setTyping(_groupChatId, _currentUserId, true);
       }
       _typingTimer = Timer(const Duration(seconds: 5), () {
@@ -262,7 +270,7 @@ class ChatPageState extends State<ChatPage> {
   @override
   void dispose() {
     _recordTimer?.cancel();
-    _gpsSub?.cancel();
+    GpsWsService.instance.positions.removeListener(_onMotoPos);
     _typingSub?.cancel();
     _peerPresenceSub?.cancel();
     _peerUserSub?.cancel();
@@ -362,16 +370,9 @@ class ChatPageState extends State<ChatPage> {
 
     // Subscribe to live GPS for order chats (only for agente/admin viewers)
     if (_groupChatId.startsWith('order-') && peerId.isNotEmpty && _viewerIsAgente) {
-      _gpsSub = FirebaseFirestore.instance
-          .collection('users_locations')
-          .doc(peerId)
-          .snapshots()
-          .listen((snap) {
-        if (!mounted) return;
-        if (snap.exists) {
-          setState(() => _motoGps = snap.data());
-        }
-      });
+      _motoPeerId = peerId;
+      GpsWsService.instance.positions.addListener(_onMotoPos);
+      _onMotoPos();
     }
 
     // Auto-greeting for order chats (opened by agente/ejecutivo)
@@ -969,14 +970,18 @@ class ChatPageState extends State<ChatPage> {
     );
   }
 
+  void _onMotoPos() {
+    if (!mounted || _motoPeerId.isEmpty) return;
+    final p = GpsWsService.instance.positionForFbUid(_motoPeerId);
+    if (p == null) return;
+    setState(() => _motoGps = {'lat': p['lat'], 'lng': p['lng'], 'updatedAt': p['ts'], 'online': true});
+  }
+
   Widget _buildLiveLocationBubble(String docId, {required bool isMe}) {
-    return StreamBuilder<DocumentSnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection(FirestoreConstants.pathLiveLocations)
-          .doc(docId)
-          .snapshots(),
-      builder: (_, snapshot) {
-        final data = snapshot.data?.data() as Map<String, dynamic>?;
+    return ValueListenableBuilder<Map<int, Map<String, dynamic>>>(
+        valueListenable: GpsWsService.instance.positions,
+        builder: (_, __, ___) {
+        final data = liveLocationData(docId);
         final active = data?['active'] as bool? ?? false;
         final lat = (data?['lat'] as num?)?.toDouble();
         final lng = (data?['lng'] as num?)?.toDouble();
@@ -1581,11 +1586,35 @@ class ChatPageState extends State<ChatPage> {
   bool get _isMuted => _mutedUntil > DateTime.now().millisecondsSinceEpoch;
 
   void _handleAppBarMenu(String val) async {
+    if (val == 'search') {
+      _openChatSearch();
+      return;
+    }
+    if (val == 'info') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChatInfoPage(peerId: widget.arguments.peerId, groupChatId: _groupChatId),
+        ),
+      );
+      return;
+    }
+    if (val == 'media') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChatMediaPage(groupChatId: _groupChatId, peerNickname: widget.arguments.peerNickname),
+        ),
+      );
+      return;
+    }
     if (val == 'mute') {
       if (_isMuted) {
         setState(() => _mutedUntil = 0);
         await _authProvider.prefs.remove('muted_until_$_groupChatId');
+        _chatProvider.setChatMuted(_currentUserId, widget.arguments.peerId, 0);
         Fluttertoast.showToast(msg: 'Notificaciones activadas');
+
       } else {
         _showMuteDialog();
       }
@@ -1627,6 +1656,7 @@ class ChatPageState extends State<ChatPage> {
                   final until = DateTime.now().millisecondsSinceEpoch + (opt['ms'] as int);
                   setState(() => _mutedUntil = until);
                   await _authProvider.prefs.setInt('muted_until_$_groupChatId', until);
+                  _chatProvider.setChatMuted(_currentUserId, widget.arguments.peerId, until);
                   Navigator.pop(context);
                   Fluttertoast.showToast(msg: 'Silenciado por ${opt['label']}');
                 },
@@ -1641,13 +1671,17 @@ class ChatPageState extends State<ChatPage> {
     const emojis = ['❤️', '👍', '😂', '😮', '😢', '👏'];
     String _deletedBy = '';
     String _msgContent = '';
+    int _msgType = TypeMessage.text;
     try {
       final doc = _listMessage.firstWhere((d) => d.id == messageId);
       final data = doc.data() as Map<String, dynamic>;
       _deletedBy = data['deletedBy'] as String? ?? '';
       _msgContent = data[FirestoreConstants.content] as String? ?? '';
+      _msgType = data[FirestoreConstants.type] as int? ?? TypeMessage.text;
     } catch (_) {}
     final isPinned = _pinnedMessage != null && _pinnedMessage!['msgId'] == messageId;
+    final canForward = _deletedBy.isEmpty &&
+        (_msgType == TypeMessage.text || _msgType == TypeMessage.image || _msgType == TypeMessage.video);
 
     showModalBottomSheet(
       context: context,
@@ -1670,6 +1704,24 @@ class ChatPageState extends State<ChatPage> {
               ),
             ),
             const Divider(height: 1),
+            if (canForward)
+              ListTile(
+                leading: const Icon(Icons.forward_outlined, color: ColorConstants.primaryColor),
+                title: const Text('Reenviar', style: TextStyle(fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(context);
+                  _forwardMessage(_msgType, _msgContent);
+                },
+              ),
+            if (canForward)
+              ListTile(
+                leading: const Icon(Icons.share_outlined, color: ColorConstants.primaryColor),
+                title: const Text('Compartir fuera de la app', style: TextStyle(fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(context);
+                  SharePlus.instance.share(ShareParams(text: _msgContent));
+                },
+              ),
             ListTile(
               leading: Icon(isPinned ? Icons.push_pin : Icons.push_pin_outlined,
                   color: ColorConstants.primaryColor),
@@ -1749,16 +1801,199 @@ class ChatPageState extends State<ChatPage> {
   }
 
   void _scrollToMessage(String msgId) {
-    final key = _messageKeys[msgId];
-    if (key?.currentContext != null) {
-      Scrollable.ensureVisible(
-        key!.currentContext!,
-        duration: const Duration(milliseconds: 400),
-        curve: Curves.easeInOut,
-        alignment: 0.5,
-      );
-    }
+    // Los mensajes fuera de pantalla no tienen contexto; primero saltamos de
+    // forma aproximada (lista invertida: índice 0 = mensaje más nuevo) y luego
+    // ajustamos al widget real cuando ya está construido.
+    final index = _listMessage.indexWhere((d) => d.id == msgId);
+    if (index < 0 || !_listScrollController.hasClients) return;
+    final target = (index * 90.0).clamp(0.0, _listScrollController.position.maxScrollExtent);
+    _listScrollController.jumpTo(target);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _messageKeys[msgId]?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+          alignment: 0.5,
+        );
+      }
+    });
   }
+
+  void _openChatSearch() {
+    final controller = TextEditingController();
+    // Historial completo: solo se carga bajo demanda (cada lectura cuesta cuota).
+    List<QueryDocumentSnapshot>? fullHistory;
+    bool loadingFull = false;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final q = controller.text.trim().toLowerCase();
+          final source = fullHistory ?? _listMessage;
+          final results = q.isEmpty
+              ? <QueryDocumentSnapshot>[]
+              : source.where((d) {
+                  final data = d.data() as Map<String, dynamic>;
+                  final type = data[FirestoreConstants.type] as int? ?? 0;
+                  if (type != TypeMessage.text) return false;
+                  if ((data['deletedBy'] as String? ?? '').isNotEmpty) return false;
+                  return (data[FirestoreConstants.content] as String? ?? '').toLowerCase().contains(q);
+                }).toList();
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+            child: SizedBox(
+              height: MediaQuery.of(context).size.height * 0.6,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: TextField(
+                      controller: controller,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        hintText: 'Buscar en este chat',
+                        prefixIcon: Icon(Icons.search),
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setSheetState(() {}),
+                    ),
+                  ),
+                  if (q.isNotEmpty && fullHistory == null)
+                    TextButton.icon(
+                      icon: loadingFull
+                          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.history, size: 18),
+                      label: Text(loadingFull ? 'Buscando...' : 'Buscar en todo el historial'),
+                      onPressed: loadingFull
+                          ? null
+                          : () async {
+                              setSheetState(() => loadingFull = true);
+                              final snap = await FirebaseFirestore.instance
+                                  .collection(FirestoreConstants.pathMessageCollection)
+                                  .doc(_groupChatId)
+                                  .collection(_groupChatId)
+                                  .orderBy(FirestoreConstants.timestamp, descending: true)
+                                  .limit(1000)
+                                  .get();
+                              fullHistory = snap.docs;
+                              setSheetState(() => loadingFull = false);
+                            },
+                    ),
+                  Expanded(
+                    child: q.isEmpty
+                        ? const SizedBox()
+                        : results.isEmpty
+                            ? const Center(child: Text('Sin resultados', style: TextStyle(color: Colors.grey)))
+                            : ListView.separated(
+                                itemCount: results.length,
+                                separatorBuilder: (_, __) => const Divider(height: 1),
+                                itemBuilder: (_, i) {
+                                  final doc = results[i];
+                                  final data = doc.data() as Map<String, dynamic>;
+                                  final dt = DateTime.fromMillisecondsSinceEpoch(
+                                      int.tryParse(data[FirestoreConstants.timestamp]?.toString() ?? '') ?? 0);
+                                  return ListTile(
+                                    title: Text(data[FirestoreConstants.content] as String? ?? '',
+                                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                                    subtitle: Text(DateFormat('dd/MM/yyyy HH:mm').format(dt),
+                                        style: const TextStyle(fontSize: 11)),
+                                    onTap: () {
+                                      Navigator.pop(sheetContext);
+                                      if (_listMessage.any((m) => m.id == doc.id)) {
+                                        _scrollToMessage(doc.id);
+                                      } else {
+                                        showDialog(
+                                          context: context,
+                                          builder: (_) => AlertDialog(
+                                            content: Text(data[FirestoreConstants.content] as String? ?? ''),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () => Navigator.pop(context),
+                                                child: const Text('Cerrar'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      }
+                                    },
+                                  );
+                                },
+                              ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    ).whenComplete(controller.dispose);
+  }
+
+  Future<void> _forwardMessage(int type, String content) async {
+    final snap = await FirebaseFirestore.instance
+        .collection('user_conversations')
+        .doc(_currentUserId)
+        .collection('chats')
+        .orderBy('lastTimestamp', descending: true)
+        .limit(30)
+        .get();
+    if (!mounted) return;
+    final chats = snap.docs.map((d) => d.data()).where((c) => c['groupChatId'] != null && c['peerId'] != null).toList();
+    if (chats.isEmpty) {
+      Fluttertoast.showToast(msg: 'No tienes chats para reenviar');
+      return;
+    }
+
+    // Nombres de los contactos (una sola consulta por lotes de 30).
+    final peerIds = chats.map((c) => c['peerId'] as String).toList();
+    final names = <String, String>{};
+    final usersSnap = await FirebaseFirestore.instance
+        .collection(FirestoreConstants.pathUserCollection)
+        .where(FieldPath.documentId, whereIn: peerIds.take(30).toList())
+        .get();
+    for (final u in usersSnap.docs) {
+      names[u.id] = u.data()[FirestoreConstants.nickname] as String? ?? u.id;
+    }
+    if (!mounted) return;
+
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Reenviar a…', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+            for (final c in chats)
+              ListTile(
+                leading: const CircleAvatar(child: Icon(Icons.person)),
+                title: Text(names[c['peerId']] ?? 'Contacto'),
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  await _chatProvider.sendMessage(
+                    content,
+                    type,
+                    c['groupChatId'] as String,
+                    _currentUserId,
+                    c['peerId'] as String,
+                  );
+                  Fluttertoast.showToast(msg: 'Reenviado');
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
 
   Widget _buildReplyBubble(Map<String, dynamic> replyTo, {VoidCallback? onTap}) {
     final content = replyTo['content'] as String? ?? '';
@@ -1984,8 +2219,32 @@ class ChatPageState extends State<ChatPage> {
                       context: context,
                       position: const RelativeRect.fromLTRB(1000, 80, 12, 0),
                       items: [
+                        const PopupMenuItem(
+                          value: 'search',
+                          child: Row(children: [
+                            Icon(Icons.search, size: 18, color: Colors.grey),
+                            SizedBox(width: 8),
+                            Text('Buscar en el chat'),
+                          ]),
+                        ),
                         PopupMenuItem(
-                          value: 'mute',
+                          value: 'info',
+                          child: Row(children: [
+                            Icon(Icons.info_outline, size: 18, color: Colors.grey),
+                            SizedBox(width: 8),
+                            Text('Info del contacto'),
+                          ]),
+                        ),
+                        PopupMenuItem(
+                          value: 'media',
+                          child: Row(children: [
+                            Icon(Icons.perm_media_outlined, size: 18, color: Colors.grey),
+                            SizedBox(width: 8),
+                            Text('Fotos, videos y archivos'),
+                          ]),
+                        ),
+                        PopupMenuItem(
+
                           child: Row(children: [
                             Icon(_isMuted ? Icons.notifications_active : Icons.notifications_off, size: 18, color: Colors.grey),
                             const SizedBox(width: 8),

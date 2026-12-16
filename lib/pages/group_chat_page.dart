@@ -1,3 +1,5 @@
+import 'package:flutter_chat_demo/services/gps_ws_service.dart';
+import 'package:flutter_chat_demo/services/live_location_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -1203,13 +1205,10 @@ class _GroupChatPageState extends State<GroupChatPage> {
   }
 
   Widget _buildLiveLocationBubble(String docId, {required bool isMe}) {
-    return StreamBuilder<DocumentSnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection(FirestoreConstants.pathLiveLocations)
-          .doc(docId)
-          .snapshots(),
-      builder: (_, snapshot) {
-        final data = snapshot.data?.data() as Map<String, dynamic>?;
+    return ValueListenableBuilder<Map<int, Map<String, dynamic>>>(
+        valueListenable: GpsWsService.instance.positions,
+        builder: (_, __, ___) {
+        final data = liveLocationData(docId);
         final active = data?['active'] as bool? ?? false;
         final lat = (data?['lat'] as num?)?.toDouble();
         final lng = (data?['lng'] as num?)?.toDouble();
@@ -1455,7 +1454,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
 
   void _handleAppBarMenu(String val) async {
     if (val == 'members') {
-      _showMembersSheet();
+      _openGroupInfo();
       return;
     }
     if (val == 'mute') {
@@ -1545,37 +1544,16 @@ class _GroupChatPageState extends State<GroupChatPage> {
     if (mounted) setState(() => _groupMembers = members);
   }
 
-  void _showMembersSheet() async {
-    if (_groupMembers.isEmpty) await _loadGroupMembers();
-    if (!mounted) return;
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (_) => Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text('Miembros (${_groupMembers.length})',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: ListView.builder(
-              itemCount: _groupMembers.length,
-              itemBuilder: (_, i) {
-                final m = _groupMembers[i];
-                return ListTile(
-                  leading: CircleAvatar(
-                    backgroundImage: m['avatar']!.isNotEmpty ? NetworkImage(m['avatar']!) : null,
-                    child: m['avatar']!.isEmpty ? Text(m['name']![0].toUpperCase()) : null,
-                  ),
-                  title: Text(m['name']!),
-                  subtitle: m['uid'] == _currentUserId ? const Text('Tú', style: TextStyle(color: ColorConstants.primaryColor)) : null,
-                );
-              },
-            ),
-          ),
-        ],
+  void _openGroupInfo() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GroupInfoPage(
+          groupId: widget.arguments.groupId,
+          groupName: widget.arguments.groupName,
+          groupImage: widget.arguments.groupImage,
+          currentUserId: _currentUserId,
+        ),
       ),
     );
   }
@@ -2488,7 +2466,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: GestureDetector(
-                    onTap: _showMembersSheet,
+                    onTap: _openGroupInfo,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -2572,7 +2550,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
                           child: Row(children: [
                             Icon(Icons.group, size: 18, color: Colors.grey),
                             SizedBox(width: 8),
-                            Text('Ver miembros'),
+                            Text('Info del grupo'),
                           ]),
                         ),
                         PopupMenuItem(

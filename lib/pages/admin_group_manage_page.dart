@@ -166,38 +166,68 @@ class _AdminGroupManagePageState extends State<AdminGroupManagePage> {
     );
   }
 
+  InputDecoration _pillInput(String hint, {Widget? prefixIcon}) {
+    return InputDecoration(
+      hintText: hint,
+      prefixIcon: prefixIcon,
+      filled: true,
+      fillColor: const Color(0xFFF1F3F5),
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(28),
+        borderSide: const BorderSide(color: ColorConstants.primaryColor, width: 1.5),
+      ),
+    );
+  }
+
   Widget _buildCreateCard() {
     return Card(
+      elevation: 0,
+      color: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text('Crear grupo',
-                style: TextStyle(fontWeight: FontWeight.bold, color: ColorConstants.primaryColor)),
-            const SizedBox(height: 10),
+                style: TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w600, color: ColorConstants.primaryColor)),
+            const SizedBox(height: 12),
             TextField(
               controller: _nameController,
-              decoration: const InputDecoration(labelText: 'Nombre del grupo', border: OutlineInputBorder()),
+              decoration: _pillInput('Nombre del grupo'),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _descController,
-              decoration: const InputDecoration(labelText: 'Descripción (opcional)', border: OutlineInputBorder()),
+              decoration: _pillInput('Descripción (opcional)'),
             ),
-            const SizedBox(height: 10),
-            Text('Seleccionados: ${_selectedUserIds.length}', style: const TextStyle(fontSize: 12)),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
+            Text('Seleccionados: ${_selectedUserIds.length}',
+                style: const TextStyle(fontSize: 12, color: Colors.black54)),
+            const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
+              height: 48,
               child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: ColorConstants.primaryColor,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                  elevation: 0,
+                ),
                 onPressed: _isCreating ? null : _createGroup,
                 icon: _isCreating
                     ? const SizedBox(
                         width: 14, height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.group_add),
-                label: Text(_isCreating ? 'Creando...' : 'Crear grupo'),
+                label: Text(_isCreating ? 'Creando...' : 'Crear grupo',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
             ),
           ],
@@ -208,21 +238,22 @@ class _AdminGroupManagePageState extends State<AdminGroupManagePage> {
 
   Widget _buildUsersSelectorCard() {
     return Card(
+      elevation: 0,
+      color: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text('Seleccionar usuarios para el nuevo grupo',
-                style: TextStyle(fontWeight: FontWeight.bold, color: ColorConstants.primaryColor)),
-            const SizedBox(height: 10),
+                style: TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w600, color: ColorConstants.primaryColor)),
+            const SizedBox(height: 12),
             TextField(
               controller: _searchController,
-              decoration: const InputDecoration(
-                labelText: 'Buscar por nombre o rol',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(),
-              ),
+              decoration: _pillInput('Buscar por nombre o rol',
+                  prefixIcon: const Icon(Icons.search)),
               onChanged: (value) => setState(() => _userSearch = value.trim().toLowerCase()),
             ),
             const SizedBox(height: 10),
@@ -264,6 +295,8 @@ class _AdminGroupManagePageState extends State<AdminGroupManagePage> {
                       final selected = _selectedUserIds.contains(uid);
                       return CheckboxListTile(
                         dense: true,
+                        controlAffinity: ListTileControlAffinity.trailing,
+                        activeColor: ColorConstants.primaryColor,
                         value: selected,
                         onChanged: (v) {
                           setState(() {

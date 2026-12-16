@@ -3,9 +3,11 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../constants/color_constants.dart';
-
 const _kPinKey = 'app_pin_hash';
+
+const _kPinBg = Color(0xFF000000);
+const _kPinAccent = Color(0xFFF5C518);
+const _kPinKeyBg = Color(0xFF1C1C1E);
 
 /// Devuelve true si el usuario ya tiene PIN configurado.
 Future<bool> hasPinSet() async {
@@ -106,6 +108,23 @@ class _PinLockPageState extends State<PinLockPage> {
     }
   }
 
+  void _showForgotPin() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('PIN olvidado'),
+        content: const Text(
+            'Para restablecer el PIN, cierra sesión desde la app o pide ayuda al administrador.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Entendido'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildDots() {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -113,16 +132,13 @@ class _PinLockPageState extends State<PinLockPage> {
         final filled = i < _pin.length;
         return AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          margin: const EdgeInsets.symmetric(horizontal: 8),
-          width: 16,
-          height: 16,
+          margin: const EdgeInsets.symmetric(horizontal: 10),
+          width: 14,
+          height: 14,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: filled ? ColorConstants.primaryColor : Colors.transparent,
-            border: Border.all(
-              color: ColorConstants.primaryColor,
-              width: 2,
-            ),
+            color: filled ? _kPinAccent : Colors.transparent,
+            border: Border.all(color: _kPinAccent, width: 2),
           ),
         );
       }),
@@ -132,23 +148,22 @@ class _PinLockPageState extends State<PinLockPage> {
   Widget _buildKey(String label, {VoidCallback? onTap, Widget? child}) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(40),
+      borderRadius: BorderRadius.circular(20),
       child: Container(
-        width: 72,
-        height: 72,
+        width: 80,
+        height: 64,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.white,
-          boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 4)],
+          color: _kPinKeyBg,
+          borderRadius: BorderRadius.circular(20),
         ),
         child: child ??
             Text(
               label,
               style: const TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w600,
-                color: ColorConstants.textPrimary,
+                fontSize: 26,
+                fontWeight: FontWeight.w500,
+                color: Colors.white,
               ),
             ),
       ),
@@ -169,13 +184,13 @@ class _PinLockPageState extends State<PinLockPage> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: row.map((k) {
-              if (k == '') return const SizedBox(width: 72, height: 72);
+              if (k == '') return const SizedBox(width: 80, height: 64);
               if (k == 'del') {
                 return _buildKey(
                   '',
                   onTap: _onDelete,
                   child: const Icon(Icons.backspace_outlined,
-                      color: ColorConstants.textPrimary),
+                      color: Colors.white),
                 );
               }
               return _buildKey(k, onTap: () => _onKey(k));
@@ -201,39 +216,48 @@ class _PinLockPageState extends State<PinLockPage> {
     }
 
     return Scaffold(
-      backgroundColor: ColorConstants.bgApp,
+      backgroundColor: _kPinBg,
       body: SafeArea(
         child: Column(
           children: [
-            const SizedBox(height: 60),
-            const Icon(Icons.lock_outline_rounded,
-                size: 56, color: ColorConstants.primaryColor),
+            const SizedBox(height: 40),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: Image.asset('images/app_icon.png',
+                  width: 96, height: 96, fit: BoxFit.cover),
+            ),
             const SizedBox(height: 24),
             Text(title,
                 style: const TextStyle(
                     fontSize: 22,
-                    fontWeight: FontWeight.bold,
-                    color: ColorConstants.textPrimary)),
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white)),
             const SizedBox(height: 8),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 40),
               child: Text(subtitle,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 14, color: ColorConstants.textSecondary)),
+                  style: const TextStyle(fontSize: 14, color: Colors.white60)),
             ),
-            const SizedBox(height: 40),
+            const SizedBox(height: 36),
             _buildDots(),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             AnimatedOpacity(
               opacity: _errorMsg.isEmpty ? 0 : 1,
               duration: const Duration(milliseconds: 200),
               child: Text(_errorMsg,
-                  style: const TextStyle(color: Colors.red, fontSize: 13)),
+                  style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
             ),
             const Spacer(),
             _buildKeypad(),
-            const SizedBox(height: 32),
+            const SizedBox(height: 16),
+            if (widget.mode == PinMode.verify)
+              TextButton(
+                onPressed: _showForgotPin,
+                child: const Text('¿Olvidaste tu PIN?',
+                    style: TextStyle(color: _kPinAccent, fontSize: 15)),
+              ),
+            const SizedBox(height: 12),
           ],
         ),
       ),

@@ -202,36 +202,40 @@ class GroupRadioService {
     _stopRadioWakeLock();
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+    final groupId = _currentGroupChatId;
+    final uid = _currentUserId;
+    final uname = _currentUserName ?? '';
+
+    // Salir del canal y limpiar el estado local SIEMPRE, aunque falle la red o Firestore.
+    // Antes, un error en Firestore dejaba _isConnected en true y la radio no se podía apagar.
     try {
       if (_engine != null && _isConnected) {
         await _engine!.leaveChannel();
       }
+    } catch (e) {
+      debugPrint('[RADIO] Error saliendo del canal: $e');
+    }
 
-      if (_currentGroupChatId != null && _currentUserId != null) {
-        // Remover de Firestore usando groupChatId original
-        final groupId = _currentGroupChatId!;
-        final uid = _currentUserId!;
-        final uname = _currentUserName ?? '';
+    _currentChannelName = null;
+    _currentGroupChatId = null;
+    _currentUserId = null;
+    _currentUserName = null;
+    _isConnected = false;
+    _isMuted = true;
+    _connectionController.add(false);
+
+    if (groupId != null && uid != null) {
+      try {
         await FirebaseFirestore.instance
             .collection('groups')
             .doc(groupId)
             .collection('radio_connected')
             .doc(uid)
             .delete();
-
-        // Notificar desconexión en el chat
         await _sendRadioSystemMessage(groupId, uid, uname, connected: false);
+      } catch (e) {
+        debugPrint('[RADIO] Error limpiando radio en Firestore: $e');
       }
-
-      _currentChannelName = null;
-      _currentGroupChatId = null;
-      _currentUserId = null;
-      _currentUserName = null;
-      _isConnected = false;
-      _isMuted = true;
-      _connectionController.add(false);
-    } catch (e) {
-      debugPrint('[RADIO] Error desconectando: $e');
     }
   }
 
@@ -242,7 +246,7 @@ class GroupRadioService {
   /// borra el doc huérfano. Así nunca queda un "N en radio" pegado.
   void _startHeartbeat() {
     _heartbeatTimer?.cancel();
-    _heartbeatTimer = Timer.periodic(const Duration(minutes: 2), (_) async {
+    _heartbeatTimer = Timer.periodic(const Duration(minutes: 10), (_) async {
       if (!_isConnected || _currentGroupChatId == null || _currentUserId == null) {
         return;
       }

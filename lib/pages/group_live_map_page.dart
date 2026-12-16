@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_chat_demo/services/gps_ws_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_chat_demo/constants/constants.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -28,7 +29,7 @@ class GroupLiveMapPage extends StatefulWidget {
 
 class _GroupLiveMapPageState extends State<GroupLiveMapPage> {
   final _mapController = MapController();
-  StreamSubscription<QuerySnapshot>? _membersSub;
+  Set<String> _groupMemberUids = {};
 
   Position? _myPosition;
   LatLng _initialCenter = const LatLng(0, 0);
@@ -62,44 +63,45 @@ class _GroupLiveMapPageState extends State<GroupLiveMapPage> {
 
   @override
   void dispose() {
-    _membersSub?.cancel();
+    GpsWsService.instance.positions.removeListener(_recomputeMembers);
     // Importante: NO borramos la ubicación al cerrar el mapa.
     // El usuario decide cuándo dejar de compartir desde el botón del chat.
     super.dispose();
   }
 
   void _listenMembers() {
-    _membersSub = FirebaseFirestore.instance
-        .collection(FirestoreConstants.pathGroupLocations)
-        .doc(widget.groupId)
-        .collection('members')
-        .snapshots()
-        .listen((snapshot) {
+    FirebaseFirestore.instance.collection('groups').doc(widget.groupId).get().then((doc) {
       if (!mounted) return;
-      final updated = <String, Map<String, dynamic>>{};
-      for (final doc in snapshot.docs) {
-        final data = doc.data();
-        if (data['lat'] != null && data['lng'] != null) {
-          updated[doc.id] = data;
-        }
-      }
-      setState(() => _members = updated);
-      if (_autoFollow && updated.isNotEmpty) {
-        final myData = updated[widget.currentUserId];
-        final followData = myData ?? updated.values.first;
-        final target = LatLng(
-          (followData['lat'] as num).toDouble(),
-          (followData['lng'] as num).toDouble(),
-        );
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          try {
-            final nextZoom = _mapController.camera.zoom < 12 ? 15.0 : _mapController.camera.zoom;
-            _mapController.move(target, nextZoom);
-          } catch (_) {}
-        });
-      }
+      _groupMemberUids = Set<String>.from(List<String>.from(doc.data()?['members'] ?? []));
+      _recomputeMembers();
     });
+    GpsWsService.instance.positions.addListener(_recomputeMembers);
+  }
+
+  void _recomputeMembers() {
+    if (!mounted) return;
+    final updated = <String, Map<String, dynamic>>{};
+    for (final p in GpsWsService.instance.positions.value.values) {
+      final uid = p['fb_uid'] as String? ?? '';
+      if (uid.isEmpty || !_groupMemberUids.contains(uid)) continue;
+      updated[uid] = {'lat': p['lat'], 'lng': p['lng'], 'name': p['name']};
+    }
+    setState(() => _members = updated);
+    if (_autoFollow && updated.isNotEmpty) {
+      final myData = updated[widget.currentUserId];
+      final followData = myData ?? updated.values.first;
+      final target = LatLng(
+        (followData['lat'] as num).toDouble(),
+        (followData['lng'] as num).toDouble(),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          final nextZoom = _mapController.camera.zoom < 12 ? 15.0 : _mapController.camera.zoom;
+          _mapController.move(target, nextZoom);
+        } catch (_) {}
+      });
+    }
   }
 
   void _fitAll() {

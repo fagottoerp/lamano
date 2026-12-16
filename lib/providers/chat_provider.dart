@@ -156,6 +156,19 @@ class ChatProvider {
     });
   }
 
+  /// Guarda en el perfil del usuario (`mutedChats.<peerId>`) hasta cuándo silencia a un contacto.
+  /// El servidor (api_send_message_push.php) lo lee antes de enviar el push 1:1.
+  Future<void> setChatMuted(String userId, String peerId, int untilMs) async {
+    try {
+      await firebaseFirestore
+          .collection(FirestoreConstants.pathUserCollection)
+          .doc(userId)
+          .set({'mutedChats': {peerId: untilMs}}, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('setChatMuted failed: $e');
+    }
+  }
+
   /// Set typing indicator for current user in a chat room.
   Future<void> setTyping(String groupChatId, String userId, bool isTyping) async {
     try {

@@ -74,11 +74,194 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
 
   /// Formulario de gasto de misión: tipo, monto, comentario y comprobante.
   /// Envía a api_add_expense_traspaso.php (queda pendiente de aprobación admin).
+  // Fila de personal del usuario actual dentro del traspaso (null si no participa).
+  Map<String, dynamic>? _miPersonal(Map<String, dynamic> traspaso) {
+    final lista = traspaso['personal'];
+    if (lista is! List) return null;
+    for (final p in lista) {
+      if (p is Map && p['usuario_id'].toString() == _userId) {
+        return Map<String, dynamic>.from(p);
+      }
+    }
+    return null;
+  }
+
+  Future<void> _subirDatosCuenta(Map<String, dynamic> traspaso, Map<String, dynamic> personal) async {
+    // Prellenar con los últimos datos bancarios registrados por esta persona (de cualquier traspaso)
+    final previa = traspaso['cuenta_previa'] is Map ? Map<String, dynamic>.from(traspaso['cuenta_previa']) : <String, dynamic>{};
+    final titularCtrl = TextEditingController(text: previa['titular']?.toString() ?? '');
+    final rutCtrl = TextEditingController(text: previa['rut']?.toString() ?? '');
+    final bancoCtrl = TextEditingController(text: previa['banco']?.toString() ?? '');
+    final tipoCtrl = TextEditingController(text: previa['tipo_cuenta']?.toString() ?? '');
+    final numeroCtrl = TextEditingController(text: previa['numero_cuenta']?.toString() ?? '');
+    final emailCtrl = TextEditingController(text: previa['email']?.toString() ?? '');
+
+    final guardar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Datos bancarios - Traspaso #${traspaso['id']}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: titularCtrl, decoration: const InputDecoration(labelText: 'Titular *')),
+              TextField(controller: rutCtrl, decoration: const InputDecoration(labelText: 'RUT')),
+              TextField(controller: bancoCtrl, decoration: const InputDecoration(labelText: 'Banco *')),
+              TextField(controller: tipoCtrl, decoration: const InputDecoration(labelText: 'Tipo de cuenta (corriente, vista...)')),
+              TextField(controller: numeroCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Número de cuenta *')),
+              TextField(controller: emailCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Guardar')),
+        ],
+      ),
+    );
+
+    if (guardar != true) return;
+    if (titularCtrl.text.trim().isEmpty || bancoCtrl.text.trim().isEmpty || numeroCtrl.text.trim().isEmpty) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Titular, banco y número de cuenta son obligatorios')),
+      );
+      return;
+    }
+
+    try {
+      final resp = await http.post(
+        Uri.parse('http://93.127.135.73/lamano/api_traspaso_datos_cuenta.php'),
+        body: {
+          'user_id': _userId,
+          'traspaso_id': traspaso['id'].toString(),
+          'personal_id': personal['personal_id'].toString(),
+          'titular': titularCtrl.text.trim(),
+          'rut': rutCtrl.text.trim(),
+          'banco': bancoCtrl.text.trim(),
+          'tipo_cuenta': tipoCtrl.text.trim(),
+          'numero_cuenta': numeroCtrl.text.trim(),
+          'email': emailCtrl.text.trim(),
+        },
+      ).timeout(const Duration(seconds: 15));
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(data['message']?.toString() ?? 'Listo')));
+      if (data['success'] == true) _fetchTraspasos();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sin conexión. Intenta de nuevo.')),
+      );
+    }
+  }
+
+  bool _esVerdadero(dynamic v) => v == true || v == 1 || v == '1';
+
+  String _clp(dynamic v) {
+    final n = v is num ? v.round() : (int.tryParse('$v') ?? 0);
+    final s = n.abs().toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]}.');
+    return '${n < 0 ? '-' : ''}\$$s';
+  }
+
+  Future<void> _pedirPresupuesto(Map<String, dynamic> traspaso, Map<String, dynamic> personal) async {
+    final montoCtrl = TextEditingController();
+    final motivoCtrl = TextEditingController();
+    String moneda = 'CLP';
+    final guardar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+        title: Text('Pedir más presupuesto - Traspaso #${traspaso['id']}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'El cajero o el operador revisará tu solicitud.',
+                style: TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: moneda,
+                decoration: const InputDecoration(labelText: 'Moneda'),
+                items: const [
+                  DropdownMenuItem(value: 'CLP', child: Text('CLP (\$)')),
+                  DropdownMenuItem(value: 'BOB', child: Text('BOB (Bs)')),
+                ],
+                onChanged: (v) => setDlg(() => moneda = v ?? 'CLP'),
+              ),
+              TextField(
+                controller: montoCtrl,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: 'Monto que necesitas ($moneda) *'),
+              ),
+              TextField(
+                controller: motivoCtrl,
+                decoration: const InputDecoration(labelText: 'Motivo'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enviar')),
+        ],
+      ),
+      ),
+    );
+    if (guardar != true) return;
+    final monto = double.tryParse(montoCtrl.text.replaceAll('.', '').replaceAll(',', '').trim()) ?? 0;
+    if (monto <= 0) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Indica un monto válido'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    try {
+      final resp = await http.post(
+        Uri.parse('http://93.127.135.73/lamano/api_traspaso_solicitar_extra.php'),
+        body: {
+          'user_id': _userId,
+          'traspaso_id': traspaso['id'].toString(),
+          'personal_id': personal['personal_id'].toString(),
+          'monto': monto.toStringAsFixed(0),
+          'moneda': moneda,
+          'motivo': motivoCtrl.text.trim(),
+        },
+      ).timeout(const Duration(seconds: 15));
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(data['message']?.toString() ?? 'Listo'),
+        backgroundColor: data['success'] == true ? Colors.green : Colors.red,
+      ));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sin conexión. Intenta de nuevo.')),
+      );
+    }
+  }
+
+  /// Toma o elige el comprobante de un gasto (cámara o galería).
+  Future<void> _elegirComprobante(ImageSource origen, void Function(XFile) onElegida, BuildContext ctx) async {
+    try {
+      final f = await ImagePicker().pickImage(source: origen, imageQuality: 70);
+      if (f != null) onElegida(f);
+    } catch (_) {
+      if (ctx.mounted) {
+        ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+          content: Text('No se pudo abrir la cámara o la galería'),
+          backgroundColor: Colors.red,
+        ));
+      }
+    }
+  }
+
   Future<void> _registrarGasto(Map<String, dynamic> traspaso) async {
     final traspasoId = traspaso['id'].toString();
     final montoCtrl = TextEditingController();
     final comentarioCtrl = TextEditingController();
     String tipo = 'bencina';
+    String moneda = 'CLP';
     XFile? foto;
     bool enviando = false;
     final enviado = await showDialog<bool>(
@@ -101,23 +284,48 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                     ],
                     onChanged: (v) => setDlg(() => tipo = v ?? 'bencina'),
                   ),
+                  DropdownButtonFormField<String>(
+                    value: moneda,
+                    decoration: const InputDecoration(labelText: 'Moneda'),
+                    items: const [
+                      DropdownMenuItem(value: 'CLP', child: Text('CLP (\$)')),
+                      DropdownMenuItem(value: 'BOB', child: Text('BOB (Bs)')),
+                    ],
+                    onChanged: (v) => setDlg(() => moneda = v ?? 'CLP'),
+                  ),
                   TextField(
                     controller: montoCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Monto (CLP)'),
+                    decoration: InputDecoration(labelText: 'Monto ($moneda)'),
                   ),
                   TextField(
                     controller: comentarioCtrl,
                     decoration: const InputDecoration(labelText: 'Comentario (opcional)'),
                   ),
                   const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.photo_camera, size: 16),
-                    label: Text(foto == null ? 'Tomar / elegir comprobante' : 'Comprobante listo'),
-                    onPressed: () async {
-                      final f = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 80);
-                      if (f != null) setDlg(() => foto = f);
-                    },
+                  Text(
+                    foto == null ? 'Comprobante: sin seleccionar' : 'Comprobante listo',
+                    style: TextStyle(color: foto == null ? Colors.black54 : Colors.green, fontSize: 12),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.photo_camera, size: 16),
+                          label: const Text('Cámara'),
+                          onPressed: () => _elegirComprobante(ImageSource.camera, (f) => setDlg(() => foto = f), ctx),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.photo_library, size: 16),
+                          label: const Text('Galería'),
+                          onPressed: () => _elegirComprobante(ImageSource.gallery, (f) => setDlg(() => foto = f), ctx),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -145,6 +353,7 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                       ..fields['usuario_id'] = _userId
                       ..fields['tipo'] = tipo
                       ..fields['monto'] = monto.toStringAsFixed(0)
+                      ..fields['moneda'] = moneda
                       ..fields['comentario'] = comentarioCtrl.text.trim();
                     req.files.add(await http.MultipartFile.fromPath('foto_boucher', foto!.path));
                     final resp = await req.send().timeout(const Duration(seconds: 60));
@@ -178,8 +387,7 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
       ),
     );
 
-    montoCtrl.dispose();
-    comentarioCtrl.dispose();
+    // No se hace dispose aquí: el diálogo aún se está cerrando y usa estos controladores.
     if (enviado == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Gasto registrado, pendiente de aprobación'),
@@ -324,7 +532,7 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Traspasos Activos'),
+        title: const Text('Traspaso'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -344,6 +552,12 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                       Text(
                         'No tienes traspasos activos',
                         style: TextStyle(fontSize: 16, color: Colors.grey.shade600),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Aquí aparecen los traspasos donde estás asignado.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
                       ),
                     ],
                   ),
@@ -367,6 +581,10 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                       final fechaViaje = t['fecha_viaje'] as String?;
                       final horaViaje = t['hora_viaje'] as String?;
                       final observaciones = t['observaciones'] as String?;
+                      final mi = _miPersonal(t);
+                      final cuentaOk = mi != null && _esVerdadero(mi['cuenta_registrada']);
+                      final fin = t['mi_finanzas'] is Map ? Map<String, dynamic>.from(t['mi_finanzas']) : null;
+                      final items = t['items'] is List ? t['items'] as List : const [];
 
                       return Card(
                         margin: const EdgeInsets.only(bottom: 12),
@@ -477,6 +695,22 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                   ],
                                 ),
 
+                                if (items.isNotEmpty) ...[
+                                  const SizedBox(height: 10),
+                                  const Text(
+                                    'Productos',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF203152)),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  ...items.whereType<Map>().map((it) => Padding(
+                                        padding: const EdgeInsets.only(bottom: 2),
+                                        child: Text(
+                                          '• ${it['producto_nombre'] ?? 'Producto #${it['producto_id']}'}  ×${it['cantidad']}',
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                      )),
+                                ],
+
                                 if (fechaViaje != null && fechaViaje.isNotEmpty) ...[
                                   const SizedBox(height: 8),
                                   Row(
@@ -503,6 +737,108 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
 
                                 const SizedBox(height: 12),
 
+                                if (mi != null) ...[
+                                  if (!cuentaOk) ...[
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.orange.shade50,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: Colors.orange),
+                                      ),
+                                      child: const Text(
+                                        'Paso 1: sube tus datos bancarios. Hasta entonces no puedes registrar gastos ni pedir presupuesto.',
+                                        style: TextStyle(fontSize: 12, color: Colors.deepOrange),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: OutlinedButton.icon(
+                                        icon: const Icon(Icons.account_balance_outlined, size: 16),
+                                        label: const Text('Subir mis datos bancarios'),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: Colors.orange,
+                                          side: const BorderSide(color: Colors.orange),
+                                          padding: const EdgeInsets.symmetric(vertical: 10),
+                                        ),
+                                        onPressed: () => _subirDatosCuenta(t, mi),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  if (fin != null)
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.green.shade50,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: Colors.green.shade300),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Tu presupuesto: ${_clp(fin['presupuesto'])}',
+                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Gastado: ${_clp(fin['gastado'])}  ·  Disponible: ${_clp(fin['disponible'])}',
+                                            style: const TextStyle(fontSize: 12, color: Colors.black87),
+                                          ),
+                                          ...((fin['gastos'] as List?) ?? const []).map((g) {
+                                            final gas = Map<String, dynamic>.from(g as Map);
+                                            final estado = gas['estado']?.toString() ?? 'pendiente';
+                                            final color = estado == 'aprobado'
+                                                ? Colors.green
+                                                : estado == 'rechazado'
+                                                    ? Colors.red
+                                                    : Colors.orange;
+                                            final texto = estado == 'aprobado'
+                                                ? 'Aprobado'
+                                                : estado == 'rechazado'
+                                                    ? 'Rechazado'
+                                                    : 'Pendiente';
+                                            final simbolo = gas['moneda'] == 'BOB' ? 'Bs' : '\$';
+                                            final nota = (gas['nota_admin']?.toString() ?? '').trim();
+                                            return Padding(
+                                              padding: const EdgeInsets.only(top: 4),
+                                              child: Text(
+                                                'Gasto ${gas['tipo']} $simbolo ${gas['monto']}: $texto${nota.isNotEmpty ? ' ($nota)' : ''}',
+                                                style: TextStyle(fontSize: 12, color: color),
+                                              ),
+                                            );
+                                          }),
+                                          ...((fin['solicitudes_extra'] as List?) ?? const []).map((s) {
+                                            final sol = Map<String, dynamic>.from(s as Map);
+                                            final estado = sol['estado']?.toString() ?? 'pendiente';
+                                            final color = estado == 'aprobada'
+                                                ? Colors.green
+                                                : estado == 'rechazada'
+                                                    ? Colors.red
+                                                    : Colors.orange;
+                                            final texto = estado == 'aprobada'
+                                                ? 'Aprobada'
+                                                : estado == 'rechazada'
+                                                    ? 'Rechazada'
+                                                    : 'Pendiente';
+                                            return Padding(
+                                              padding: const EdgeInsets.only(top: 4),
+                                              child: Text(
+                                                'Pedido extra ${sol['moneda'] == 'BOB' ? 'Bs ${sol['monto']}' : _clp(sol['monto'])} ${sol['moneda'] ?? 'CLP'}: $texto',
+                                                style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
+                                              ),
+                                            );
+                                          }),
+                                        ],
+                                      ),
+                                    ),
+                                  const SizedBox(height: 12),
+                                ],
+
                                 // Botón para abrir grupo
                                 SizedBox(
                                   width: double.infinity,
@@ -528,9 +864,41 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                       side: const BorderSide(color: Colors.green),
                                       padding: const EdgeInsets.symmetric(vertical: 10),
                                     ),
-                                    onPressed: () => _registrarGasto(t),
+                                    onPressed: (mi != null && !cuentaOk) ? null : () => _registrarGasto(t),
                                   ),
                                 ),
+                                if (mi != null) ...[
+                                  const SizedBox(height: 8),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: OutlinedButton.icon(
+                                      icon: const Icon(Icons.add_card, size: 16),
+                                      label: const Text('Pedir más presupuesto'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: Colors.purple,
+                                        side: const BorderSide(color: Colors.purple),
+                                        padding: const EdgeInsets.symmetric(vertical: 10),
+                                      ),
+                                      onPressed: cuentaOk ? () => _pedirPresupuesto(t, mi) : null,
+                                    ),
+                                  ),
+                                ],
+                                if (mi != null && cuentaOk) ...[
+                                  const SizedBox(height: 8),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: OutlinedButton.icon(
+                                      icon: const Icon(Icons.check_circle_outline, size: 16),
+                                      label: const Text('Datos bancarios guardados (editar)'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: Colors.orange,
+                                        side: const BorderSide(color: Colors.orange),
+                                        padding: const EdgeInsets.symmetric(vertical: 10),
+                                      ),
+                                      onPressed: () => _subirDatosCuenta(t, mi),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),

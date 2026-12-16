@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_chat_demo/constants/constants.dart';
 import 'package:flutter_chat_demo/pages/full_photo_page.dart';
 import 'package:flutter_chat_demo/pages/full_video_page.dart';
+import 'package:flutter_chat_demo/services/gps_ws_service.dart';
 import 'package:flutter_chat_demo/providers/providers.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -972,8 +973,6 @@ class _CaminadorPageState extends State<CaminadorPage> {
           'trackingActive': true,
           'trackingByUserId': _currentUserId,
           'trackingByName': _currentNickname,
-          'lastLat': position.latitude,
-          'lastLng': position.longitude,
           'lastUpdateMs': DateTime.now().millisecondsSinceEpoch,
           'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
         }, SetOptions(merge: true));
@@ -991,7 +990,7 @@ class _CaminadorPageState extends State<CaminadorPage> {
             distanceFilter: 8,
           ),
         ).listen((pos) {
-          _appendPosition(routeId, pos);
+          GpsWsService.instance.sendPosition(pos.latitude, pos.longitude);
         });
 
         await _authProvider.prefs.setString(_kActiveRoutePrefKey, routeId);
@@ -1012,14 +1011,11 @@ class _CaminadorPageState extends State<CaminadorPage> {
   Future<void> _stopTracking(String routeId, {required bool markPaused}) async {
     await _trackingSub?.cancel();
     _trackingSub = null;
-    final position = await _safeCurrentPosition();
 
     await FirebaseFirestore.instance.collection(_kRoutesCollection).doc(routeId).set({
       'trackingActive': false,
       'lastUpdateMs': DateTime.now().millisecondsSinceEpoch,
       'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
-      if (position != null) 'lastLat': position.latitude,
-      if (position != null) 'lastLng': position.longitude,
     }, SetOptions(merge: true));
 
     if (markPaused) {
@@ -1027,8 +1023,6 @@ class _CaminadorPageState extends State<CaminadorPage> {
         'type': 'system',
         'title': 'Trazado pausado',
         'note': '$_currentNickname pausó el seguimiento GPS.',
-        if (position != null) 'lat': position.latitude,
-        if (position != null) 'lng': position.longitude,
       });
     }
 
@@ -1044,21 +1038,16 @@ class _CaminadorPageState extends State<CaminadorPage> {
     if (_activeTrackingRouteId == routeId) {
       await _stopTracking(routeId, markPaused: false);
     }
-    final position = await _safeCurrentPosition();
     await FirebaseFirestore.instance.collection(_kRoutesCollection).doc(routeId).set({
       'status': 'completed',
       'trackingActive': false,
       'completedAtMs': DateTime.now().millisecondsSinceEpoch,
       'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
-      if (position != null) 'lastLat': position.latitude,
-      if (position != null) 'lastLng': position.longitude,
     }, SetOptions(merge: true));
     await _appendEvent(routeId, {
       'type': 'system',
       'title': 'Misión cerrada',
       'note': '$_currentNickname marcó esta misión como terminada.',
-      if (position != null) 'lat': position.latitude,
-      if (position != null) 'lng': position.longitude,
     });
     Fluttertoast.showToast(msg: 'Misión cerrada');
   }
@@ -1070,8 +1059,6 @@ class _CaminadorPageState extends State<CaminadorPage> {
     await FirebaseFirestore.instance.collection(_kRoutesCollection).doc(routeId).set({
       'completedStops': FieldValue.arrayUnion([stopLabel]),
       'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
-      'lastLat': position.latitude,
-      'lastLng': position.longitude,
       'lastUpdateMs': DateTime.now().millisecondsSinceEpoch,
     }, SetOptions(merge: true));
 
@@ -1080,8 +1067,6 @@ class _CaminadorPageState extends State<CaminadorPage> {
       'type': 'checkpoint',
       'title': 'Checkpoint marcado',
       'note': stopLabel,
-      'lat': position.latitude,
-      'lng': position.longitude,
     });
     Fluttertoast.showToast(msg: 'Checkpoint guardado');
   }
@@ -1120,8 +1105,6 @@ class _CaminadorPageState extends State<CaminadorPage> {
 
       await FirebaseFirestore.instance.collection(_kRoutesCollection).doc(routeId).set({
         'evidenceCount': FieldValue.increment(1),
-        'lastLat': position.latitude,
-        'lastLng': position.longitude,
         'lastUpdateMs': now,
         'updatedAtMs': now,
       }, SetOptions(merge: true));
@@ -1132,8 +1115,6 @@ class _CaminadorPageState extends State<CaminadorPage> {
         'title': isVideo ? 'Video del punto' : 'Foto del punto',
         'note': (caption ?? '').trim(),
         'mediaUrl': mediaUrl,
-        'lat': position.latitude,
-        'lng': position.longitude,
       });
       Fluttertoast.showToast(msg: isVideo ? 'Video subido' : 'Foto subida');
     } catch (e) {
@@ -1239,8 +1220,6 @@ class _CaminadorPageState extends State<CaminadorPage> {
 
     await FirebaseFirestore.instance.collection(_kRoutesCollection).doc(routeId).set({
       'alertCount': FieldValue.increment(1),
-      'lastLat': position.latitude,
-      'lastLng': position.longitude,
       'lastUpdateMs': ts,
       'updatedAtMs': ts,
     }, SetOptions(merge: true));
@@ -1252,8 +1231,6 @@ class _CaminadorPageState extends State<CaminadorPage> {
       'note': note,
       'alertKind': kind.id,
       'alertEmoji': kind.emoji,
-      'lat': position.latitude,
-      'lng': position.longitude,
     });
 
     await FirebaseFirestore.instance.collection('alerts').doc('${routeId}_$ts').set({
@@ -1274,24 +1251,8 @@ class _CaminadorPageState extends State<CaminadorPage> {
   }
 
   Future<void> _appendPosition(String routeId, Position position, {String? label}) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final routeRef = FirebaseFirestore.instance.collection(_kRoutesCollection).doc(routeId);
-    await routeRef.collection(_kRoutePositionsCollection).doc(now.toString()).set({
-      'lat': position.latitude,
-      'lng': position.longitude,
-      'accuracy': position.accuracy,
-      'speed': position.speed,
-      'createdAtMs': now,
-      'label': label ?? '',
-      'userId': _currentUserId,
-      'userName': _currentNickname,
-    });
-    await routeRef.set({
-      'lastLat': position.latitude,
-      'lastLng': position.longitude,
-      'lastUpdateMs': now,
-      'updatedAtMs': now,
-    }, SetOptions(merge: true));
+    // Las coordenadas viajan sólo por WebSocket (no consumen cuota de Firestore).
+    GpsWsService.instance.sendPosition(position.latitude, position.longitude);
   }
 
   Future<void> _appendEvent(String routeId, Map<String, dynamic> payload) async {
@@ -1329,16 +1290,6 @@ class _CaminadorPageState extends State<CaminadorPage> {
       );
     } catch (e) {
       Fluttertoast.showToast(msg: 'Error GPS: $e');
-      return null;
-    }
-  }
-
-  Future<Position?> _safeCurrentPosition() async {
-    try {
-      return await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-      );
-    } catch (_) {
       return null;
     }
   }

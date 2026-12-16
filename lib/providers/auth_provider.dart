@@ -190,6 +190,7 @@ class AuthProvider extends ChangeNotifier {
       if (lamanoUserId != '0' && lamanoUserId.isNotEmpty) {
         await prefs.setString(FirestoreConstants.lamanoUserId, lamanoUserId);
       }
+      await prefs.setString(FirestoreConstants.lamanoFirebaseUid, firebaseUser.uid);
       await prefs.setString(FirestoreConstants.motoboyPhone, motoboyPhone);
       await prefs.setString(FirestoreConstants.rolId, rolId);
 

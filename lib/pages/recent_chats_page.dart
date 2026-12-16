@@ -72,12 +72,14 @@ class _RecentChatsPageState extends State<RecentChatsPage> {
     if (ts <= 0) return '';
     final dt = DateTime.fromMillisecondsSinceEpoch(ts);
     final now = DateTime.now();
-    final diff = now.difference(dt);
-    if (diff.inMinutes < 1) return 'ahora';
-    if (diff.inHours < 1) return '${diff.inMinutes}m';
-    if (diff.inHours < 24) return '${diff.inHours}h';
-    if (diff.inDays < 7) return '${diff.inDays}d';
-    return '${dt.day}/${dt.month}';
+    final hm = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    if (isToday) return hm;
+    final yesterday = now.subtract(const Duration(days: 1));
+    if (dt.year == yesterday.year && dt.month == yesterday.month && dt.day == yesterday.day) {
+      return 'Ayer $hm';
+    }
+    return '${dt.day}/${dt.month} $hm';
   }
 
   @override

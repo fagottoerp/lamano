@@ -80,13 +80,23 @@ class _ContactsPageState extends State<ContactsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Contactos', style: TextStyle(color: ColorConstants.primaryColor)),
+        title: const Text('Nuevo chat', style: TextStyle(color: ColorConstants.primaryColor)),
         centerTitle: true,
       ),
       body: SafeArea(
         child: Column(
           children: [
             _buildSearchBar(),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Toca una persona para abrir el chat',
+                  style: TextStyle(fontSize: 12, color: ColorConstants.greyColor),
+                ),
+              ),
+            ),
             Expanded(
               child: FutureBuilder<QuerySnapshot>(
                 future: _usersFor(),
@@ -115,11 +125,11 @@ class _ContactsPageState extends State<ContactsPage> {
 
   Widget _buildSearchBar() {
     return Container(
-      height: 40,
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      height: 48,
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 18),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(24),
         color: ColorConstants.greyColor2,
       ),
       child: Row(
@@ -145,9 +155,9 @@ class _ContactsPageState extends State<ContactsPage> {
               },
               decoration: const InputDecoration.collapsed(
                 hintText: 'Buscar por nombre',
-                hintStyle: TextStyle(fontSize: 13, color: ColorConstants.greyColor),
+                hintStyle: TextStyle(fontSize: 15, color: ColorConstants.greyColor),
               ),
-              style: const TextStyle(fontSize: 13),
+              style: const TextStyle(fontSize: 15),
             ),
           ),
           StreamBuilder<bool>(
@@ -183,9 +193,10 @@ class _ContactsPageState extends State<ContactsPage> {
       margin: const EdgeInsets.only(bottom: 10, left: 5, right: 5),
       child: TextButton(
         style: ButtonStyle(
+          padding: WidgetStateProperty.all<EdgeInsets>(const EdgeInsets.symmetric(horizontal: 14, vertical: 12)),
           backgroundColor: WidgetStateProperty.all<Color>(ColorConstants.greyColor2),
           shape: WidgetStateProperty.all<OutlinedBorder>(
-            const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(10))),
+            const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(14))),
           ),
         ),
         onPressed: () {
@@ -237,7 +248,7 @@ class _ContactsPageState extends State<ContactsPage> {
             ),
             Flexible(
               child: Container(
-                margin: const EdgeInsets.only(left: 20),
+                margin: const EdgeInsets.only(left: 14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -264,6 +275,8 @@ class _ContactsPageState extends State<ContactsPage> {
                 ),
               ),
             ),
+            const SizedBox(width: 8),
+            const Icon(Icons.chat_bubble_outline, color: ColorConstants.primaryColor, size: 22),
           ],
         ),
       ),

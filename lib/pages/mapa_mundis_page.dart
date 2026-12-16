@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import 'package:flutter_chat_demo/constants/constants.dart';
+import 'package:flutter_chat_demo/services/gps_ws_service.dart';
 import 'package:flutter_chat_demo/utils/polling_stream.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -78,6 +79,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
   Timer? _alertVisibilityTimer;
   Timer? _proximityBannerTimer;
   Timer? _bancoReloadTimer;
+  StreamSubscription<Position>? _traspasoPosSub;
   late final AnimationController _scannerCtrl;
 
   List<_Comisaria> _allStations = const [];
@@ -91,7 +93,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
   
   // Traspasos GPS tracking
   List<Map<String, dynamic>> _traspasos = const [];
-  StreamSubscription<QuerySnapshot>? _traspasosLocationsSub;
+  StreamSubscription<Map<String, dynamic>>? _traspasosLocationsSub;
   Map<String, Map<String, dynamic>> _traspasoMembersLocations = {};
   
   // Waze police controls (GTA style)
@@ -104,6 +106,8 @@ class _MapaMundisPageState extends State<MapaMundisPage>
   Map<String, Map<String, dynamic>> _misionPuertoLocations = {};
   StreamSubscription<DocumentSnapshot>? _misionPuertoGroupSub;
   StreamSubscription<QuerySnapshot>? _misionPuertoLocationsSub;
+  VoidCallback? _misionPuertoRemove;
+  VoidCallback? _allUsersRemove;
   StreamSubscription<QuerySnapshot>? _allUsersLocationsSub;
   bool _isMisionPuertoMember = false;
 
@@ -285,13 +289,17 @@ class _MapaMundisPageState extends State<MapaMundisPage>
     _wazeControlsSub?.cancel();
     _misionPuertoGroupSub?.cancel();
     _misionPuertoLocationsSub?.cancel();
+    _misionPuertoRemove?.call();
     _allUsersLocationsSub?.cancel();
+    _allUsersRemove?.call();
     _positionSub?.cancel();
     _traspasosLocationsSub?.cancel();
     _dispatchRotateTimer?.cancel();
     _alertVisibilityTimer?.cancel();
     _proximityBannerTimer?.cancel();
     _bancoReloadTimer?.cancel();
+    _traspasoPosSub?.cancel();
+    GpsWsService.instance.sendStop();
     _scannerCtrl.dispose();
     super.dispose();
   }
@@ -577,31 +585,27 @@ class _MapaMundisPageState extends State<MapaMundisPage>
 
     if (allMemberIds.isEmpty) return;
 
-    // Escuchar ubicaciones en vivo de todos los miembros
-    _traspasosLocationsSub = _firestore
-        .collection(FirestoreConstants.pathLiveLocations)
-        .where('fromId', whereIn: allMemberIds.take(30).toList()) // Firestore limit 30 per whereIn
-        .snapshots()
-        .listen((snapshot) {
+    // Recibir ubicaciones del servidor GPS propio (solo compañeros de traspaso)
+    _traspasosLocationsSub = GpsWsService.instance.messages.listen((msg) {
       if (!mounted) return;
-      final locations = <String, Map<String, dynamic>>{};
-      for (final doc in snapshot.docs) {
-        final data = doc.data();
-        final active = data['active'] as bool? ?? false;
-        if (!active) continue;
-        final lat = (data['lat'] as num?)?.toDouble();
-        final lng = (data['lng'] as num?)?.toDouble();
-        if (lat == null || lng == null || (lat == 0.0 && lng == 0.0)) continue;
-        final userId = data['fromId'] as String?;
-        if (userId == null || userId.isEmpty) continue;
-        locations[userId] = {
-          'lat': lat,
-          'lng': lng,
-          'nickname': data['nickname'] ?? 'Usuario',
-          'updatedAt': data['updatedAt'] ?? DateTime.now().millisecondsSinceEpoch,
-        };
+      final uid = msg['user_id']?.toString() ?? '';
+      if (uid.isEmpty) return;
+      if (msg['type'] == 'stop') {
+        setState(() {
+          _traspasoMembersLocations = Map.of(_traspasoMembersLocations)..remove(uid);
+        });
+        return;
       }
-      setState(() => _traspasoMembersLocations = locations);
+      if (msg['type'] != 'pos') return;
+      setState(() {
+        _traspasoMembersLocations = Map.of(_traspasoMembersLocations)
+          ..[uid] = {
+            'lat': msg['lat'],
+            'lng': msg['lng'],
+            'nickname': msg['name'] ?? 'Usuario',
+            'updatedAt': msg['ts'] ?? DateTime.now().millisecondsSinceEpoch,
+          };
+      });
     });
   }
 
@@ -1178,80 +1182,32 @@ class _MapaMundisPageState extends State<MapaMundisPage>
         return;
       }
 
-      // Para cada traspaso activo, iniciar ubicación en vivo en Firestore
-      for (final traspaso in _traspasos) {
-        final traspasoId = traspaso['id'];
-        final groupId = 'traspaso-$traspasoId';
-        final estado = traspaso['estado'] as String?;
-        
-        // Solo compartir si está en tránsito o aceptado
-        if (estado != 'en_transito' && estado != 'aceptado') continue;
+      // Conexión al servidor GPS propio (no usa Firestore: sin cuota de Firebase)
+      final myId = int.tryParse(_currentUserId);
+      if (myId == null) return;
+      GpsWsService.instance.connect(myId);
 
-        // Crear documento de ubicación en vivo en Firestore
-        final docId = '${groupId}_$_currentUserId';
-        
-        try {
-          final pos = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-          ).timeout(const Duration(seconds: 5));
-
-          await _firestore
-              .collection(FirestoreConstants.pathLiveLocations)
-              .doc(docId)
-              .set({
-            'active': true,
-            'lat': pos.latitude,
-            'lng': pos.longitude,
-            'fromId': _currentUserId,
-            'chatId': groupId,
-            'nickname': _currentNickname,
-            'updatedAt': DateTime.now().millisecondsSinceEpoch,
-          }, SetOptions(merge: true));
-
-          debugPrint('🚛 Auto-compartiendo GPS para traspaso #$traspasoId');
-        } catch (e) {
-          debugPrint('Error auto-sharing GPS for traspaso $traspasoId: $e');
+      // Enviar posición en tiempo real cuando el usuario se mueve (>=10 m)
+      await _traspasoPosSub?.cancel();
+      _traspasoPosSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 10,
+        ),
+      ).listen((pos) {
+        final haySalida = _traspasos.any((t) {
+          final estado = t['estado'] as String?;
+          return estado == 'en_transito' || estado == 'aceptado';
+        });
+        if (haySalida) {
+          GpsWsService.instance.sendPosition(pos.latitude, pos.longitude);
         }
-      }
-
-      // Actualizar ubicación cada 30 segundos para traspasos activos
-      Timer.periodic(const Duration(seconds: 30), (timer) async {
-        if (!mounted || _traspasos.isEmpty) {
-          timer.cancel();
-          return;
-        }
-
-        try {
-          final pos = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-          ).timeout(const Duration(seconds: 5));
-
-          for (final traspaso in _traspasos) {
-            final traspasoId = traspaso['id'];
-            final groupId = 'traspaso-$traspasoId';
-            final estado = traspaso['estado'] as String?;
-            
-            if (estado != 'en_transito' && estado != 'aceptado') continue;
-
-            final docId = '${groupId}_$_currentUserId';
-            
-            await _firestore
-                .collection(FirestoreConstants.pathLiveLocations)
-                .doc(docId)
-                .update({
-              'lat': pos.latitude,
-              'lng': pos.longitude,
-              'updatedAt': DateTime.now().millisecondsSinceEpoch,
-            });
-          }
-        } catch (_) {
-          // Silently fail location updates
-        }
-      });
+      }, onError: (_) {});
     } catch (e) {
       debugPrint('Error in _startAutoShareForTraspasos: $e');
     }
   }
+
 
   void _listenLiveAlerts() {
     _alertsSub?.cancel();
@@ -1379,6 +1335,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
         _listenMisionPuertoLocations(members);
       } else {
         _misionPuertoLocationsSub?.cancel();
+        _misionPuertoRemove?.call();
         setState(() => _misionPuertoLocations = {});
       }
     }, onError: (e) {
@@ -1387,68 +1344,54 @@ class _MapaMundisPageState extends State<MapaMundisPage>
   }
 
   void _listenMisionPuertoLocations(List<String> memberUids) {
-    _misionPuertoLocationsSub?.cancel();
+    _misionPuertoRemove?.call();
     final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    
-    _misionPuertoLocationsSub = _firestore
-        .collection('users_locations')
-        .where(FieldPath.documentId, whereIn: memberUids.take(10).toList()) // Firestore limit
-        .snapshots()
-        .listen((snap) {
+    final members = memberUids.toSet();
+    void recompute() {
       if (!mounted) return;
-      
       final locations = <String, Map<String, dynamic>>{};
       final now = DateTime.now().millisecondsSinceEpoch;
       final maxAge = 30 * 60 * 1000; // 30 minutos
-      
-      for (final doc in snap.docs) {
-        try {
-          final data = doc.data();
-          final uid = doc.id;
-          final updatedAt = (data['updatedAt'] as num?)?.toInt() ?? 0;
-          
-          // Solo ubicaciones recientes y no soy yo
-          if ((now - updatedAt) < maxAge && uid != currentUid) {
-            final lat = (data['lat'] as num?)?.toDouble() ?? 0.0;
-            final lng = (data['lng'] as num?)?.toDouble() ?? 0.0;
-            
-            if (lat != 0 && lng != 0) {
-              // Calcular distancia al control más cercano
-              double? nearestControlDist;
-              String? nearestControlName;
-              for (final ctrl in _wazePoliceControls) {
-                final ctrlLat = ctrl['lat'] as double;
-                final ctrlLng = ctrl['lng'] as double;
-                final dist = _haversineKm(lat, lng, ctrlLat, ctrlLng);
-                if (nearestControlDist == null || dist < nearestControlDist) {
-                  nearestControlDist = dist;
-                  nearestControlName = ctrl['location'] as String;
-                }
-              }
-              
-              locations[uid] = {
-                'uid': uid,
-                'nickname': data['nickname'] ?? 'Usuario',
-                'lat': lat,
-                'lng': lng,
-                'online': data['online'] ?? false,
-                'updatedAt': updatedAt,
-                'nearestControlDist': nearestControlDist,
-                'nearestControlName': nearestControlName,
-              };
-            }
+      for (final p in GpsWsService.instance.positions.value.values) {
+        final uid = p['fb_uid'] as String? ?? '';
+        if (uid.isEmpty || uid == currentUid || !members.contains(uid)) continue;
+        final updatedAt = (p['ts'] as num?)?.toInt() ?? 0;
+        if ((now - updatedAt) >= maxAge) continue;
+        final lat = (p['lat'] as num?)?.toDouble() ?? 0.0;
+        final lng = (p['lng'] as num?)?.toDouble() ?? 0.0;
+        if (lat == 0 || lng == 0) continue;
+        double? nearestControlDist;
+        String? nearestControlName;
+        for (final ctrl in _wazePoliceControls) {
+          final dist = _haversineKm(lat, lng, ctrl['lat'] as double, ctrl['lng'] as double);
+          if (nearestControlDist == null || dist < nearestControlDist) {
+            nearestControlDist = dist;
+            nearestControlName = ctrl['location'] as String;
           }
-        } catch (_) {}
+        }
+        locations[uid] = {
+          'uid': uid,
+          'nickname': p['name'] ?? 'Usuario',
+          'lat': lat,
+          'lng': lng,
+          'online': true,
+          'updatedAt': updatedAt,
+          'nearestControlDist': nearestControlDist,
+          'nearestControlName': nearestControlName,
+        };
       }
-      
       setState(() => _misionPuertoLocations = locations);
-    }, onError: (e) {
-      debugPrint('Error listening to Misión Puerto locations: $e');
-    });
+    }
+    GpsWsService.instance.positions.addListener(recompute);
+    _misionPuertoLocationsSub = null;
+    _misionPuertoRemove = () => GpsWsService.instance.positions.removeListener(recompute);
+    recompute();
   }
 
   void _listenAllUsersLocationsForAdmin() {
     _allUsersLocationsSub?.cancel();
+    _allUsersRemove?.call();
+    _allUsersRemove = null;
     if (!_isAdmin) {
       if (mounted) {
         setState(() => _allUsersLocations = {});
@@ -1456,44 +1399,31 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       return;
     }
 
-    _allUsersLocationsSub = pollQueryBuilder(
-      () => _firestore
-          .collection('users_locations')
-          .where('updatedAt', isGreaterThan: DateTime.now().millisecondsSinceEpoch - const Duration(hours: 24).inMilliseconds),
-      const Duration(seconds: 30),
-    ).listen((snap) {
+    void recompute() {
       if (!mounted) return;
-
       final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-      final now = DateTime.now().millisecondsSinceEpoch;
       final locations = <String, Map<String, dynamic>>{};
-
-      for (final doc in snap.docs) {
-        final data = doc.data();
-        final uid = doc.id;
-        if (uid == currentUid) continue;
-
-        final lat = (data['lat'] as num?)?.toDouble() ?? 0.0;
-        final lng = (data['lng'] as num?)?.toDouble() ?? 0.0;
+      for (final p in GpsWsService.instance.positions.value.values) {
+        final uid = p['fb_uid'] as String? ?? '';
+        if (uid.isEmpty || uid == currentUid) continue;
+        final lat = (p['lat'] as num?)?.toDouble() ?? 0.0;
+        final lng = (p['lng'] as num?)?.toDouble() ?? 0.0;
         if (lat == 0.0 && lng == 0.0) continue;
-
-        final updatedAt = (data['updatedAt'] as num?)?.toInt() ?? 0;
-        // Mostrar todos los usuarios sin filtrar por edad (como gps_vivo.php)
-
         locations[uid] = {
           'uid': uid,
-          'nickname': data['nickname'] ?? 'Usuario',
+          'nickname': p['name'] ?? 'Usuario',
           'lat': lat,
           'lng': lng,
-          'online': data['online'] ?? false,
-          'updatedAt': updatedAt,
+          'online': true,
+          'updatedAt': (p['ts'] as num?)?.toInt() ?? 0,
         };
       }
-
       setState(() => _allUsersLocations = locations);
-    }, onError: (e) {
-      debugPrint('Error listening admin users locations: $e');
-    });
+    }
+
+    GpsWsService.instance.positions.addListener(recompute);
+    _allUsersRemove = () => GpsWsService.instance.positions.removeListener(recompute);
+    recompute();
   }
 
   double _haversineKm(double lat1, double lng1, double lat2, double lng2) {

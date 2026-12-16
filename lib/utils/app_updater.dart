@@ -7,6 +7,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class AppUpdater {
   static const String _versionUrl =
@@ -14,6 +15,50 @@ class AppUpdater {
   static const String _prefsDismissedKey = 'update_dismissed_version';
   static DateTime? _lastCheckAt;
   static bool _checking = false;
+
+  /// Abre un modal con la última versión publicada para Android (APK) e iOS.
+  /// iOS usa los campos opcionales `ios_version`, `ios_build` e `ios_url` de version.json.
+  static Future<void> showVersionSheet(BuildContext context) async {
+    final info = await PackageInfo.fromPlatform();
+    if (!context.mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _VersionSheet(
+        parentContext: context,
+        currentVersion: info.version,
+        currentBuild: int.tryParse(info.buildNumber) ?? 0,
+      ),
+    );
+  }
+
+  /// Versión instalada en el teléfono, ej. "3.13.30 (276)".
+  static Future<String> currentVersionLabel() async {
+    final info = await PackageInfo.fromPlatform();
+    return '${info.version} (${info.buildNumber})';
+  }
+
+  /// Última versión publicada en version.json, ej. "3.13.30 (276)". Null si no se pudo consultar.
+  static Future<String?> latestVersionLabel() async {
+    final data = await _fetchVersionData();
+    if (data == null) return null;
+    return '${data['version']} (${data['build']})';
+  }
+
+  static Future<Map<String, dynamic>?> _fetchVersionData() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$_versionUrl?t=${DateTime.now().millisecondsSinceEpoch}'))
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) return null;
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Checks for a new version and shows an update dialog if available.
   /// Call this from SplashPage before navigating.
@@ -236,7 +281,7 @@ class AppUpdater {
       builder: (_) => PopScope(
         canPop: false,
         child: AlertDialog(
-          title: const Text('⚠️ Actualizando (obligatorio)'),
+          title: const Text('Actualizando la app'),
           content: ValueListenableBuilder<double>(
             valueListenable: progressNotifier,
             builder: (_, value, __) => Column(
@@ -424,29 +469,149 @@ class AppUpdater {
     }
   }
 
-  /// Returns true if [latest] is a higher semver than [current].
-  static bool _isNewer(String latest, String current) {
-    try {
-      final l = _normalizeVersion(latest);
-      final c = _normalizeVersion(current);
-      final maxLen = l.length > c.length ? l.length : c.length;
-      for (int i = 0; i < maxLen; i++) {
-        final lv = i < l.length ? l[i] : 0;
-        final cv = i < c.length ? c[i] : 0;
-        if (lv > cv) return true;
-        if (lv < cv) return false;
-      }
-      return false;
-    } catch (_) {
-      return false;
-    }
+}
+
+class _VersionSheet extends StatefulWidget {
+  const _VersionSheet({
+    required this.parentContext,
+    required this.currentVersion,
+    required this.currentBuild,
+  });
+
+  final BuildContext parentContext;
+  final String currentVersion;
+  final int currentBuild;
+
+  @override
+  State<_VersionSheet> createState() => _VersionSheetState();
+}
+
+class _VersionSheetState extends State<_VersionSheet> {
+  late Future<Map<String, dynamic>?> _future = AppUpdater._fetchVersionData();
+
+  Widget _versionRow(String label, String version, int build, bool isNewer) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          Text('v$version ($build)'),
+          const SizedBox(width: 8),
+          Icon(
+            isNewer ? Icons.system_update_alt_rounded : Icons.check_circle,
+            color: isNewer ? Colors.orange : const Color(0xFF22C58B),
+            size: 20,
+          ),
+        ],
+      ),
+    );
   }
 
-  static List<int> _normalizeVersion(String value) {
-    final clean = value.trim().replaceAll(RegExp(r'[^0-9.]'), '');
-    if (clean.isEmpty) return [0, 0, 0];
-    final parts = clean.split('.');
-    return parts.map((p) => int.tryParse(p) ?? 0).toList();
+  @override
+  Widget build(BuildContext context) {
+    final isIOS = Platform.isIOS;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        child: FutureBuilder<Map<String, dynamic>?>(
+          future: _future,
+          builder: (_, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const SizedBox(
+                height: 120,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            final data = snapshot.data;
+            if (data == null) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('No se pudo consultar actualizaciones. Revisa tu conexión.'),
+                  const SizedBox(height: 12),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _future = AppUpdater._fetchVersionData();
+                    }),
+                    child: const Text('Reintentar'),
+                  ),
+                ],
+              );
+            }
+
+            final androidVersion = (data['version'] ?? '').toString();
+            final androidBuild = (data['build'] as num?)?.toInt() ?? 0;
+            final androidNewer = androidBuild > widget.currentBuild;
+            final iosBuild = (data['ios_build'] as num?)?.toInt();
+            final iosVersion = (data['ios_version'] ?? '').toString();
+            final iosUrl = (data['ios_url'] ?? '').toString();
+            final iosNewer = iosBuild != null && iosBuild > widget.currentBuild;
+            final notes = (data['notes'] ?? '').toString();
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Actualizaciones',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                Text(
+                  'Tu versión instalada: v${widget.currentVersion} (${widget.currentBuild})',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+                const Divider(height: 24),
+                _versionRow('Android (APK)', androidVersion, androidBuild,
+                    !isIOS && androidNewer),
+                if (iosBuild != null)
+                  _versionRow('iOS', iosVersion, iosBuild, isIOS && iosNewer)
+                else
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 6),
+                    child: Text('iOS: sin versión publicada todavía',
+                        style: TextStyle(color: Colors.black54)),
+                  ),
+                if (notes.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text('Novedades', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  Text(notes),
+                ],
+                const SizedBox(height: 16),
+                if (!isIOS && androidNewer)
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.download_rounded),
+                      label: const Text('Actualizar app'),
+                      onPressed: () {
+                        Navigator.pop(context);
+                        AppUpdater.checkAndUpdate(widget.parentContext, showUpToDate: true);
+                      },
+                    ),
+                  ),
+                if (isIOS && iosNewer && iosUrl.isNotEmpty)
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.open_in_new_rounded),
+                      label: const Text('Actualizar en iOS'),
+                      onPressed: () => launchUrl(Uri.parse(iosUrl),
+                          mode: LaunchMode.externalApplication),
+                    ),
+                  ),
+                if (!(isIOS ? iosNewer : androidNewer))
+                  const Center(
+                    child: Text('Estás al día ✅',
+                        style: TextStyle(color: Color(0xFF22C58B), fontWeight: FontWeight.w600)),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
   }
 }
 
