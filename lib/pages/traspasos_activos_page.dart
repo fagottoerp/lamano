@@ -482,6 +482,44 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
     }
   }
 
+  Future<void> _terminarMision(Map<String, dynamic> traspaso) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Terminar misión?'),
+        content: const Text(
+            'Confirma que terminaste la misión. El traspaso se cerrará cuando todos los participantes confirmen. Después de confirmar ya no podrás registrar gastos nuevos.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Terminar misión')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    try {
+      final resp = await http.post(
+        Uri.parse('http://93.127.135.73/lamano/api_traspaso_terminar_mision.php'),
+        body: {
+          'user_id': _userId,
+          'traspaso_id': traspaso['id'].toString(),
+        },
+      ).timeout(const Duration(seconds: 15));
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(data['message']?.toString() ?? 'Listo')),
+      );
+      if (data['success'] == true) _fetchTraspasos();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Error de conexión al confirmar la misión')),
+        );
+      }
+    }
+  }
+
   Future<void> _openTraspasoGroup(Map<String, dynamic> traspaso) async {
     final traspasoId = traspaso['id'];
     final groupId = 'traspaso-$traspasoId';
@@ -984,6 +1022,22 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                     onPressed: () => _verGastosMision(t),
                                   ),
                                 ),
+                                if (mi != null && estado == 'recibido') ...[
+                                  const SizedBox(height: 8),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: ElevatedButton.icon(
+                                      icon: const Icon(Icons.flag_circle_outlined, size: 16),
+                                      label: const Text('Terminar misión'),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: Colors.indigo,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(vertical: 10),
+                                      ),
+                                      onPressed: () => _terminarMision(t),
+                                    ),
+                                  ),
+                                ],
                                 if (mi != null) ...[
                                   const SizedBox(height: 8),
                                   SizedBox(
