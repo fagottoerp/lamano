@@ -396,6 +396,92 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
     }
   }
 
+  /// Historial de gastos de todos los integrantes de la misión.
+  Future<void> _verGastosMision(Map<String, dynamic> traspaso) async {
+    final traspasoId = traspaso['id'].toString();
+    final ctx = context;
+    showDialog(
+      context: ctx,
+      barrierDismissible: true,
+      builder: (_) => const AlertDialog(
+        content: SizedBox(height: 60, child: Center(child: CircularProgressIndicator())),
+      ),
+    );
+    try {
+      final url = Uri.parse(
+          'http://93.127.135.73/lamano/api_traspaso_gastos_mision.php?traspaso_id=$traspasoId&user_id=$_userId');
+      final resp = await http.get(url).timeout(const Duration(seconds: 15));
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (!mounted) return;
+      Navigator.of(ctx, rootNavigator: true).pop();
+      if (data['success'] != true) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          SnackBar(content: Text(data['message']?.toString() ?? 'No se pudo cargar')),
+        );
+        return;
+      }
+      final integrantes = (data['integrantes'] as List?) ?? const [];
+      await showDialog(
+        context: ctx,
+        builder: (_) => AlertDialog(
+          title: Text('Gastos · Traspaso #$traspasoId'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: integrantes.isEmpty
+                ? const Text('Esta misión no tiene integrantes.')
+                : ListView(
+                    shrinkWrap: true,
+                    children: integrantes.map((i) {
+                      final m = Map<String, dynamic>.from(i as Map);
+                      final gastos = (m['gastos'] as List?) ?? const [];
+                      return ExpansionTile(
+                        initiallyExpanded: m['es_yo'] == true,
+                        title: Text('${m['nombre']}${m['es_yo'] == true ? ' (tú)' : ''}'),
+                        subtitle: Text('${m['rol']} · ${gastos.length} gasto(s)'),
+                        children: gastos.isEmpty
+                            ? [const Padding(padding: EdgeInsets.all(8), child: Text('Sin gastos subidos'))]
+                            : gastos.map((g) {
+                                final gas = Map<String, dynamic>.from(g as Map);
+                                final estado = gas['estado']?.toString() ?? 'pendiente';
+                                final color = estado == 'aprobado'
+                                    ? Colors.green
+                                    : estado == 'rechazado'
+                                        ? Colors.red
+                                        : Colors.orange;
+                                final simbolo = gas['moneda'] == 'BOB' ? 'Bs' : '\$';
+                                final nota = (gas['nota_admin']?.toString() ?? '').trim();
+                                return ListTile(
+                                  dense: true,
+                                  title: Text('${gas['tipo']} · $simbolo ${gas['monto']}'),
+                                  subtitle: Text(
+                                    '${gas['fecha']}${nota.isNotEmpty ? '\n$nota' : ''}',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  trailing: Text(
+                                    estado[0].toUpperCase() + estado.substring(1),
+                                    style: TextStyle(color: color, fontWeight: FontWeight.w600),
+                                  ),
+                                );
+                              }).toList(),
+                      );
+                    }).toList(),
+                  ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar')),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        Navigator.of(ctx, rootNavigator: true).maybePop();
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          const SnackBar(content: Text('Error de conexión al cargar los gastos')),
+        );
+      }
+    }
+  }
+
   Future<void> _openTraspasoGroup(Map<String, dynamic> traspaso) async {
     final traspasoId = traspaso['id'];
     final groupId = 'traspaso-$traspasoId';
@@ -789,6 +875,23 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                             'Gastado: ${_clp(fin['gastado'])}  ·  Disponible: ${_clp(fin['disponible'])}',
                                             style: const TextStyle(fontSize: 12, color: Colors.black87),
                                           ),
+                                          if ((double.tryParse('${fin['disponible']}') ?? 0) > 0) ...[
+                                            const SizedBox(height: 6),
+                                            Container(
+                                              width: double.infinity,
+                                              padding: const EdgeInsets.all(8),
+                                              decoration: BoxDecoration(
+                                                color: Colors.orange.shade50,
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: Colors.orange.shade300),
+                                              ),
+                                              child: Text(
+                                                '⚠️ Si te sobra dinero al terminar la misión, ese sobrante se descontará de tu saldo.',
+                                                style: TextStyle(fontSize: 12, color: Colors.orange.shade900, fontWeight: FontWeight.w600),
+                                              ),
+                                            ),
+                                          ],
+
                                           ...((fin['gastos'] as List?) ?? const []).map((g) {
                                             final gas = Map<String, dynamic>.from(g as Map);
                                             final estado = gas['estado']?.toString() ?? 'pendiente';
@@ -865,6 +968,20 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                       padding: const EdgeInsets.symmetric(vertical: 10),
                                     ),
                                     onPressed: (mi != null && !cuentaOk) ? null : () => _registrarGasto(t),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                    icon: const Icon(Icons.groups, size: 16),
+                                    label: const Text('Gastos de la misión'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.teal,
+                                      side: const BorderSide(color: Colors.teal),
+                                      padding: const EdgeInsets.symmetric(vertical: 10),
+                                    ),
+                                    onPressed: () => _verGastosMision(t),
                                   ),
                                 ),
                                 if (mi != null) ...[

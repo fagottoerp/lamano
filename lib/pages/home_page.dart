@@ -87,6 +87,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (_isShiftUser) MenuSetting(title: 'Apertura y cierre', icon: Icons.manage_history),
     MenuSetting(title: 'Actualizar aplicación', icon: Icons.system_update),
     MenuSetting(title: 'Configuración', icon: Icons.settings),
+    MenuSetting(title: 'Cambiar contraseña', icon: Icons.lock_reset),
     MenuSetting(title: 'Cerrar sesión', icon: Icons.exit_to_app),
   ];
 
@@ -463,6 +464,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
     } else if (choice.title == 'Actualizar aplicación') {
       AppUpdater.checkAndUpdate(context);
+    } else if (choice.title == 'Cambiar contraseña') {
+      _cambiarContrasena();
     } else if (choice.title == 'Cerrar sesión') {
       _handleSignOut();
     } else {
@@ -659,7 +662,99 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _pendingNotifs.remove(chatKey);
   }
 
+  /// Cambia la contraseña del usuario logueado (sin pedir la actual).
+  Future<void> _cambiarContrasena() async {
+    final lamanoUserId = _authProvider.prefs.getString(FirestoreConstants.lamanoUserId) ?? '';
+    final nuevaCtrl = TextEditingController();
+    final confirmarCtrl = TextEditingController();
+    String? error;
+    bool guardando = false;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: !guardando,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          title: const Text('Cambiar contraseña'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nuevaCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Nueva contraseña (mín. 4)'),
+              ),
+              TextField(
+                controller: confirmarCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Repite la nueva contraseña'),
+              ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(error!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: guardando ? null : () => Navigator.pop(dialogCtx),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: guardando
+                  ? null
+                  : () async {
+                      final nueva = nuevaCtrl.text.trim();
+                      final confirmar = confirmarCtrl.text.trim();
+                      if (nueva.length < 4) {
+                        setDialogState(() => error = 'Mínimo 4 caracteres');
+                        return;
+                      }
+                      if (nueva != confirmar) {
+                        setDialogState(() => error = 'Las contraseñas no coinciden');
+                        return;
+                      }
+                      setDialogState(() {
+                        guardando = true;
+                        error = null;
+                      });
+                      try {
+                        final resp = await http
+                            .post(
+                              Uri.parse('http://93.127.135.73/lamano/api_cambiar_contrasena.php'),
+                              body: {'user_id': lamanoUserId, 'nueva_password': nueva},
+                            )
+                            .timeout(const Duration(seconds: 15));
+                        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+                        if (data['success'] == true) {
+                          if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                          Fluttertoast.showToast(msg: 'Contraseña actualizada');
+                        } else {
+                          setDialogState(() {
+                            guardando = false;
+                            error = data['message']?.toString() ?? 'No se pudo cambiar';
+                          });
+                        }
+                      } catch (_) {
+                        setDialogState(() {
+                          guardando = false;
+                          error = 'Error de conexión';
+                        });
+                      }
+                    },
+              child: const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nuevaCtrl.dispose();
+    confirmarCtrl.dispose();
+  }
+
   Future<void> _handleSignOut() async {
+
     await _setUserPresence(false);
     await _removePushTokenFromProfile();
     await _authProvider.handleSignOut();
