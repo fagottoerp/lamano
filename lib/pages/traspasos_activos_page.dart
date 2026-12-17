@@ -22,6 +22,8 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
   List<Map<String, dynamic>> _traspasos = [];
   bool _loading = true;
   String _userId = '';
+  bool _isAdmin = false;
+  String _busqueda = '';
   Timer? _refreshTimer;
 
   @override
@@ -41,8 +43,12 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
   Future<void> _loadUserId() async {
     final prefs = await SharedPreferences.getInstance();
     final id = prefs.getString(FirestoreConstants.lamanoUserId) ?? '';
+    final rol = prefs.getString(FirestoreConstants.rolId) ?? '';
     if (mounted) {
-      setState(() => _userId = id);
+      setState(() {
+        _userId = id;
+        _isAdmin = rol == '1' || rol == '2';
+      });
       if (id.isNotEmpty) _fetchTraspasos();
     }
   }
@@ -51,7 +57,8 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
     if (_userId.isEmpty) return;
 
     try {
-      final url = Uri.parse('http://93.127.135.73/lamano/api_traspasos_activos.php?user_id=$_userId');
+      final url = Uri.parse(
+          'http://93.127.135.73/lamano/api_traspasos_activos.php?user_id=$_userId${_isAdmin ? '&admin=1' : ''}');
       final resp = await http.get(url).timeout(const Duration(seconds: 15));
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
 
@@ -524,6 +531,16 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
     final traspasoId = traspaso['id'];
     final groupId = 'traspaso-$traspasoId';
 
+    // Admin: se une al grupo para ver la conversación de la misión
+    if (_isAdmin) {
+      try {
+        await http.post(
+          Uri.parse('http://93.127.135.73/lamano/api_traspaso_grupo_admin.php'),
+          body: {'user_id': _userId, 'traspaso_id': traspasoId.toString()},
+        ).timeout(const Duration(seconds: 15));
+      } catch (_) {}
+    }
+
     // Verificar si el grupo existe en Firestore
     final groupDoc = await FirebaseFirestore.instance.collection('groups').doc(groupId).get();
 
@@ -666,33 +683,75 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _traspasos.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.inventory_2_outlined, size: 64, color: Colors.grey.shade400),
-                      const SizedBox(height: 16),
-                      Text(
-                        'No tienes traspasos activos',
-                        style: TextStyle(fontSize: 16, color: Colors.grey.shade600),
+          : Column(
+              children: [
+                if (_isAdmin)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                    child: TextField(
+                      decoration: const InputDecoration(
+                        hintText: 'Buscar traspaso (ID, origen, destino, persona)',
+                        prefixIcon: Icon(Icons.search),
+                        border: OutlineInputBorder(),
+                        isDense: true,
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Aquí aparecen los traspasos donde estás asignado.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
-                      ),
-                    ],
+                      onChanged: (v) => setState(() => _busqueda = v.trim().toLowerCase()),
+                    ),
                   ),
-                )
-              : RefreshIndicator(
-                  onRefresh: _fetchTraspasos,
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: _traspasos.length,
-                    itemBuilder: (ctx, i) {
-                      final t = _traspasos[i];
+                Expanded(child: _buildLista()),
+              ],
+            ),
+    );
+  }
+
+  bool _coincideBusqueda(Map<String, dynamic> t) {
+    if (_busqueda.isEmpty) return true;
+    final personal = (t['personal'] is List ? t['personal'] as List : const [])
+        .map((p) => p is Map ? (p['nombre'] ?? p['usuario_nombre'] ?? '').toString() : '')
+        .join(' ');
+    final texto = [
+      t['id']?.toString() ?? '',
+      t['origen_nombre']?.toString() ?? '',
+      t['destino_nombre']?.toString() ?? '',
+      t['tipo']?.toString() ?? '',
+      personal,
+    ].join(' ').toLowerCase();
+    return texto.contains(_busqueda);
+  }
+
+  Widget _buildLista() {
+    final visibles = _traspasos.where(_coincideBusqueda).toList();
+    if (_traspasos.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.inventory_2_outlined, size: 64, color: Colors.grey.shade400),
+            const SizedBox(height: 16),
+            Text(
+              'No tienes traspasos activos',
+              style: TextStyle(fontSize: 16, color: Colors.grey.shade600),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Aquí aparecen los traspasos donde estás asignado.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
+            ),
+          ],
+        ),
+      );
+    }
+    if (visibles.isEmpty) {
+      return const Center(child: Text('Sin resultados para la búsqueda'));
+    }
+    return RefreshIndicator(
+      onRefresh: _fetchTraspasos,
+      child: ListView.builder(
+        padding: const EdgeInsets.all(12),
+        itemCount: visibles.length,
+        itemBuilder: (ctx, i) {
+          final t = visibles[i];
                       final estado = t['estado'] as String?;
                       final estadoLabel = _getEstadoLabel(estado);
                       final estadoColor = _getEstadoColor(estado);
@@ -1024,6 +1083,20 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                 ),
                                 if (mi != null && estado == 'recibido') ...[
                                   const SizedBox(height: 8),
+                                  Builder(builder: (_) {
+                                    final cierre = t['cierre'] is Map ? Map<String, dynamic>.from(t['cierre']) : null;
+                                    final total = (cierre?['total'] ?? 0) as int;
+                                    final conf = (cierre?['confirmados'] ?? 0) as int;
+                                    final faltan = total - conf;
+                                    if (total == 0) return const SizedBox.shrink();
+                                    return Text(
+                                      faltan > 0
+                                          ? '$conf/$total terminado · faltan $faltan por completar gastos y cerrar'
+                                          : 'Todos terminaron la misión',
+                                      style: TextStyle(fontSize: 12, color: faltan > 0 ? Colors.orange.shade800 : Colors.green.shade700, fontWeight: FontWeight.w600),
+                                    );
+                                  }),
+                                  const SizedBox(height: 8),
                                   SizedBox(
                                     width: double.infinity,
                                     child: ElevatedButton.icon(
@@ -1077,7 +1150,6 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                       );
                     },
                   ),
-                ),
     );
   }
 
