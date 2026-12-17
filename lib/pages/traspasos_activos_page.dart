@@ -438,14 +438,46 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                 ? const Text('Esta misión no tiene integrantes.')
                 : ListView(
                     shrinkWrap: true,
-                    children: integrantes.map((i) {
+                    children: [
+                      if (data['vista_admin'] == true)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.withOpacity(0.15),
+                            border: Border.all(color: Colors.amber.shade800),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            '⚠️ Vista solo para administradores. Incluye datos bancarios; no compartir.',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ...integrantes.map((i) {
                       final m = Map<String, dynamic>.from(i as Map);
                       final gastos = (m['gastos'] as List?) ?? const [];
+                      final cuenta = m['cuenta'] is Map ? Map<String, dynamic>.from(m['cuenta']) : null;
                       return ExpansionTile(
                         initiallyExpanded: m['es_yo'] == true,
                         title: Text('${m['nombre']}${m['es_yo'] == true ? ' (tú)' : ''}'),
                         subtitle: Text('${m['rol']} · ${gastos.length} gasto(s)'),
-                        children: gastos.isEmpty
+                        children: [
+                          if (data['vista_admin'] == true)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  cuenta == null
+                                      ? 'Sin datos bancarios registrados'
+                                      : 'Banco: ${cuenta['banco']} · ${cuenta['tipo_cuenta']} ${cuenta['numero_cuenta']}\n'
+                                          'Titular: ${cuenta['titular']} · RUT: ${cuenta['rut']}'
+                                          '${(cuenta['email']?.toString() ?? '').isNotEmpty ? '\nEmail: ${cuenta['email']}' : ''}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            ),
+                          ...(gastos.isEmpty
                             ? [const Padding(padding: EdgeInsets.all(8), child: Text('Sin gastos subidos'))]
                             : gastos.map((g) {
                                 final gas = Map<String, dynamic>.from(g as Map);
@@ -469,9 +501,11 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                     style: TextStyle(color: color, fontWeight: FontWeight.w600),
                                   ),
                                 );
-                              }).toList(),
+                              }).toList()),
+                        ],
                       );
-                    }).toList(),
+                    }),
+                    ],
                   ),
           ),
           actions: [
