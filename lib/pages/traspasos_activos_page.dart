@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/firestore_constants.dart';
 import 'group_chat_page.dart';
+import 'traspaso_mapa_page.dart';
 
 class TraspasosActivosPage extends StatefulWidget {
   const TraspasosActivosPage({super.key});
@@ -1085,6 +1086,27 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                       padding: const EdgeInsets.symmetric(vertical: 10),
                                     ),
                                     onPressed: () => _openTraspasoGroup(t),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                    icon: const Icon(Icons.map, size: 16),
+                                    label: const Text('Ver ubicación'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.blue,
+                                      side: const BorderSide(color: Colors.blue),
+                                      padding: const EdgeInsets.symmetric(vertical: 10),
+                                    ),
+                                    onPressed: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => TraspasoMapaPage(
+                                          traspasoId: int.tryParse('${t['id']}') ?? 0,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(height: 8),
