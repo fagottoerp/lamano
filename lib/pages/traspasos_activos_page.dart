@@ -22,9 +22,11 @@ class TraspasosActivosPage extends StatefulWidget {
 class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
   List<Map<String, dynamic>> _traspasos = [];
   bool _loading = true;
+  bool _errorCarga = false;
   String _userId = '';
   bool _isAdmin = false;
   String _busqueda = '';
+  String _filtro = 'pendientes'; // 'pendientes' | 'completadas'
   Timer? _refreshTimer;
 
   @override
@@ -69,14 +71,21 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
           setState(() {
             _traspasos = traspasos;
             _loading = false;
+            _errorCarga = false;
           });
         }
       } else {
-        if (mounted) setState(() => _loading = false);
+        if (mounted) setState(() {
+          _loading = false;
+          _errorCarga = true;
+        });
       }
     } catch (e) {
       debugPrint('Error fetching traspasos: $e');
-      if (mounted) setState(() => _loading = false);
+      if (mounted) setState(() {
+        _loading = false;
+        _errorCarga = true;
+      });
     }
   }
 
@@ -269,6 +278,7 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
     final montoCtrl = TextEditingController();
     final comentarioCtrl = TextEditingController();
     String tipo = 'bencina';
+    String categoria = 'gasto';
     String moneda = 'CLP';
     XFile? foto;
     bool enviando = false;
@@ -282,6 +292,15 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  DropdownButtonFormField<String>(
+                    value: categoria,
+                    decoration: const InputDecoration(labelText: 'Categoría'),
+                    items: const [
+                      DropdownMenuItem(value: 'gasto', child: Text('Gasto')),
+                      DropdownMenuItem(value: 'anticipo', child: Text('Anticipo')),
+                    ],
+                    onChanged: (v) => setDlg(() => categoria = v ?? 'gasto'),
+                  ),
                   DropdownButtonFormField<String>(
                     value: tipo,
                     decoration: const InputDecoration(labelText: 'Tipo'),
@@ -360,6 +379,7 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                       ..fields['traspaso_id'] = traspasoId
                       ..fields['usuario_id'] = _userId
                       ..fields['tipo'] = tipo
+                      ..fields['categoria'] = categoria
                       ..fields['monto'] = monto.toStringAsFixed(0)
                       ..fields['moneda'] = moneda
                       ..fields['comentario'] = comentarioCtrl.text.trim();
@@ -492,7 +512,7 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                 final nota = (gas['nota_admin']?.toString() ?? '').trim();
                                 return ListTile(
                                   dense: true,
-                                  title: Text('${gas['tipo']} · $simbolo ${gas['monto']}'),
+                                  title: Text('${gas['categoria'] == 'anticipo' ? 'Anticipo' : 'Gasto'} · ${gas['tipo']} · $simbolo ${gas['monto']}'),
                                   subtitle: Text(
                                     '${gas['fecha']}${nota.isNotEmpty ? '\n$nota' : ''}',
                                     style: const TextStyle(fontSize: 11),
@@ -733,6 +753,17 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                       onChanged: (v) => setState(() => _busqueda = v.trim().toLowerCase()),
                     ),
                   ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                  child: SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'pendientes', label: Text('Pendientes'), icon: Icon(Icons.hourglass_top)),
+                      ButtonSegment(value: 'completadas', label: Text('Completadas'), icon: Icon(Icons.check_circle_outline)),
+                    ],
+                    selected: {_filtro},
+                    onSelectionChanged: (s) => setState(() => _filtro = s.first),
+                  ),
+                ),
                 Expanded(child: _buildLista()),
               ],
             ),
@@ -754,8 +785,40 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
     return texto.contains(_busqueda);
   }
 
+  bool _esCompletada(Map<String, dynamic> t) {
+    final v = t['completada'];
+    return v == true || v == 1 || v == '1';
+  }
+
   Widget _buildLista() {
-    final visibles = _traspasos.where(_coincideBusqueda).toList();
+    final visibles = _traspasos
+        .where((t) => _esCompletada(t) == (_filtro == 'completadas'))
+        .where(_coincideBusqueda)
+        .toList();
+    if (_traspasos.isEmpty && _errorCarga) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.cloud_off, size: 64, color: Colors.grey.shade400),
+            const SizedBox(height: 16),
+            Text(
+              'No se pudo cargar los traspasos',
+              style: TextStyle(fontSize: 16, color: Colors.grey.shade600),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () {
+                setState(() => _loading = true);
+                _fetchTraspasos();
+              },
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reintentar'),
+            ),
+          ],
+        ),
+      );
+    }
     if (_traspasos.isEmpty) {
       return Center(
         child: Column(
@@ -778,7 +841,13 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
       );
     }
     if (visibles.isEmpty) {
-      return const Center(child: Text('Sin resultados para la búsqueda'));
+      return Center(
+        child: Text(_busqueda.isNotEmpty
+            ? 'Sin resultados para la búsqueda'
+            : _filtro == 'completadas'
+                ? 'No tienes misiones completadas'
+                : 'No tienes misiones pendientes'),
+      );
     }
     return RefreshIndicator(
       onRefresh: _fetchTraspasos,

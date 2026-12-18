@@ -19,6 +19,7 @@ import '../utils/connectivity_service.dart';
 import '../utils/safe_json.dart';
 import '../widgets/ofertas_libres_listener.dart';
 import 'chat_page.dart' show ChatPage, ChatPageArguments;
+import 'ruta_motoboy_page.dart';
 
 class MotoboOrdersPage extends StatefulWidget {
   const MotoboOrdersPage({super.key});
@@ -29,8 +30,8 @@ class MotoboOrdersPage extends StatefulWidget {
 
 class _MotoboOrdersPageState extends State<MotoboOrdersPage> with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  final _tabs = const ['Pendientes', 'Entregadas', 'Completadas'];
-  final _tabKeys = const ['pendientes', 'entregadas', 'completadas'];
+  final _tabs = const ['Pendientes', 'Entregadas', 'Completadas', 'Canceladas'];
+  final _tabKeys = const ['pendientes', 'entregadas', 'completadas', 'canceladas'];
   late String _activeTabKey;
   int _refreshToken = 0;
   StreamSubscription<bool>? _connSub;
@@ -117,6 +118,14 @@ class _MotoboOrdersPageState extends State<MotoboOrdersPage> with SingleTickerPr
                   indicatorColor: ColorConstants.primaryColor,
                   tabs: _tabs.map((t) => Tab(text: t)).toList(),
                 ),
+              ),
+              IconButton(
+                tooltip: 'Mi ruta',
+                icon: const Icon(Icons.route),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => RutaMotoboyPage(userId: _lamanoUserId)),
+                ).then((_) => setState(() => _refreshToken++)),
               ),
               IconButton(
                 tooltip: 'Actualizar',

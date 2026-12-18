@@ -244,7 +244,7 @@ class _PortadaPerfil extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Text(_pesos(m['monto']), style: const TextStyle(fontWeight: FontWeight.w800)),
+                    Text(_montoMoneda(m['monto'], m['moneda']), style: const TextStyle(fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -770,7 +770,7 @@ class _Historial extends StatelessWidget {
         final r = items[i];
         final tipo = (r['tipo'] ?? '').toString();
         return ListTile(
-          title: Text('${_etiquetaTipo(tipo)} · ${_pesos(r['monto'])}'),
+          title: Text('${_etiquetaTipo(tipo)} · ${_montoMoneda(r['monto'], r['moneda'])}'),
           subtitle: Text('${r['motivo'] ?? ''}\n${r['fecha_creacion'] ?? ''}'),
           isThreeLine: true,
           trailing: Text(_etiquetaEstado((r['estado'] ?? '').toString())),
@@ -893,6 +893,14 @@ void _mostrar(BuildContext context, String mensaje) {
 String _pesos(Object? v) {
   final n = num.tryParse(v?.toString() ?? '') ?? 0;
   return NumberFormat.currency(locale: 'es_CL', symbol: '\$', decimalDigits: 0).format(n);
+}
+
+// Anticipos pueden venir en otra moneda (BOB, BRL, ARS): mostrar el código para no confundirlos con CLP.
+String _montoMoneda(Object? v, Object? moneda) {
+  final codigo = (moneda ?? 'CLP').toString().trim().toUpperCase();
+  if (codigo.isEmpty || codigo == 'CLP') return _pesos(v);
+  final n = num.tryParse(v?.toString() ?? '') ?? 0;
+  return '${NumberFormat('#,##0', 'es_CL').format(n)} $codigo';
 }
 
 String _etiquetaTipo(String t) {

@@ -22,7 +22,7 @@ import 'package:flutter_chat_demo/pages/settings_page.dart';
 import 'package:flutter_chat_demo/pages/admin_group_manage_page.dart';
 import 'package:flutter_chat_demo/pages/contacts_page.dart';
 import 'package:flutter_chat_demo/pages/traspasos_activos_page.dart';
-import 'package:flutter_chat_demo/pages/mi_perfil_page.dart';
+import 'package:flutter_chat_demo/pages/perfil_dashboard_page.dart';
 import 'package:flutter_chat_demo/pages/unified_chats_list.dart';
 import 'package:flutter_chat_demo/widgets/mapa_mantencion.dart';
 import 'motoboy_orders_page.dart';
@@ -968,7 +968,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             label: 'Mi Perfil',
             onTap: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const MiPerfilPage()),
+              MaterialPageRoute(builder: (_) => const PerfilDashboardPage()),
             ),
           ),
           _buildTopAction(
