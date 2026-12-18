@@ -22,8 +22,7 @@ import 'package:flutter_chat_demo/pages/settings_page.dart';
 import 'package:flutter_chat_demo/pages/admin_group_manage_page.dart';
 import 'package:flutter_chat_demo/pages/contacts_page.dart';
 import 'package:flutter_chat_demo/pages/traspasos_activos_page.dart';
-import 'package:flutter_chat_demo/pages/recent_chats_page.dart';
-import 'package:flutter_chat_demo/pages/stories_page.dart';
+import 'package:flutter_chat_demo/pages/mi_perfil_page.dart';
 import 'package:flutter_chat_demo/pages/unified_chats_list.dart';
 import 'package:flutter_chat_demo/widgets/mapa_mantencion.dart';
 import 'motoboy_orders_page.dart';
@@ -964,21 +963,19 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
           ),
           _buildTopAction(
+            icon: Icons.account_circle_outlined,
+            tooltip: 'Mi Perfil',
+            label: 'Mi Perfil',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const MiPerfilPage()),
+            ),
+          ),
+          _buildTopAction(
             icon: Icons.system_update_alt_rounded,
             tooltip: 'Actualizaciones',
             label: 'Actualizaciones',
             onTap: () => AppUpdater.showVersionSheet(context),
-          ),
-          _buildTopAction(
-            icon: Icons.people_outline,
-            tooltip: 'Contactos',
-            onTap: () {
-              setState(() => _selectedTab = _homeTabIndex);
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const ContactsPage()),
-              );
-            },
           ),
           _buildPopupMenu(),
         ],
@@ -1339,30 +1336,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   ///  HOME BODY — Noticias + Grupos
   /// -------------------------------------------------------
   Widget _buildHomeBody() {
+    // Chats y grupos unificados (orden de última actividad), estilo WhatsApp.
     return Container(
-      color: ColorConstants.bgApp,
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 12),
-
-              // ── Estados (arriba, estilo WhatsApp) ─────────────
-              StoriesStrip(
-                currentUserId: _currentUserId,
-                currentNickname:
-                    _authProvider.prefs.getString(FirestoreConstants.nickname) ?? 'Usuario',
-              ),
-              const SizedBox(height: 4),
-
-              // ── Chats y grupos unificados (orden de última actividad) ──
-              Expanded(child: UnifiedChatsList()),
-            ],
-          ),
-        ),
-      ),
+      color: Colors.white,
+      child: const SafeArea(child: UnifiedChatsList()),
     );
   }
 

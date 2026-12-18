@@ -5,7 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/firestore_constants.dart';
 import '../services/gps_ws_service.dart';
-import 'foreground_gps_service.dart';
 
 /// Comparte la ubicación en tiempo real por el WebSocket propio.
 ///
@@ -20,7 +19,6 @@ class LocationTracker {
   static final LocationTracker instance = LocationTracker._();
 
   bool _running = false;
-  bool _paused = false;
 
   bool get isRunning => _running;
 
@@ -29,26 +27,20 @@ class LocationTracker {
     final id = await _lamanoId();
     if (id == null) return;
     _running = true;
-    _paused = false;
     await GpsWsService.instance.startSharing(id);
   }
 
-  /// La app pasa a segundo plano: el servicio de fondo toma el envío.
+  /// Geolocator ya mantiene este stream mediante su propia notificación
+  /// foreground. No se inicia un segundo servicio al minimizar.
   void pause() {
-    if (!_running || _paused) return;
-    _paused = true;
-    GpsWsService.instance.stopSharing(notify: false);
-    startForegroundGps();
+    if (!_running) return;
   }
 
-  /// La app vuelve a primer plano: el servicio de fondo se detiene y este
-  /// tracker vuelve a enviar.
+  /// Si Android eliminó el stream mientras estaba en segundo plano, lo repone.
   void resume() {
-    if (!_running || !_paused) return;
-    _paused = false;
-    stopForegroundGps();
+    if (!_running || GpsWsService.instance.isSharing) return;
     _lamanoId().then((id) {
-      if (id != null && _running && !_paused) {
+      if (id != null && _running) {
         GpsWsService.instance.startSharing(id);
       }
     });
@@ -56,8 +48,6 @@ class LocationTracker {
 
   Future<void> stop(String userId) async {
     _running = false;
-    _paused = false;
-    await stopForegroundGps();
     await GpsWsService.instance.stopSharing();
   }
 

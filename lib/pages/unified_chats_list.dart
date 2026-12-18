@@ -7,7 +7,7 @@ import 'package:flutter_chat_demo/pages/pages.dart';
 import 'package:flutter_chat_demo/providers/providers.dart';
 import 'package:provider/provider.dart';
 
-enum _ChatFilter { todos, noLeidos, grupos }
+enum _ChatFilter { todos, chats, grupos, traspasos }
 
 /// Entrada unificada (chat directo o grupo) ordenada por última actividad.
 class _Entry {
@@ -34,12 +34,19 @@ class _Entry {
   final String groupImage;
   final String groupChatId;
   String avatar;
+
+  bool get isTraspaso {
+    if (!isGroup) return false;
+    return id.toLowerCase().startsWith('traspaso-') ||
+        name.toLowerCase().contains('traspaso');
+  }
 }
 
 /// Franja de estados estilo WhatsApp: círculos horizontales con el último estado
 /// de cada usuario (vigente 24 h). Al tocar abre StoriesPage.
 class StoriesStrip extends StatelessWidget {
-  const StoriesStrip({super.key, required this.currentUserId, required this.currentNickname});
+  const StoriesStrip(
+      {super.key, required this.currentUserId, required this.currentNickname});
 
   final String currentUserId;
   final String currentNickname;
@@ -61,7 +68,8 @@ class StoriesStrip extends StatelessWidget {
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
           .collection('stories')
-          .where('expiresAt', isGreaterThan: DateTime.now().millisecondsSinceEpoch)
+          .where('expiresAt',
+              isGreaterThan: DateTime.now().millisecondsSinceEpoch)
           .orderBy('expiresAt', descending: true)
           .snapshots(),
       builder: (context, snap) {
@@ -85,7 +93,9 @@ class StoriesStrip extends StatelessWidget {
               _bubble(
                 context,
                 label: 'Tu estado',
-                initial: currentNickname.isNotEmpty ? currentNickname[0].toUpperCase() : '+',
+                initial: currentNickname.isNotEmpty
+                    ? currentNickname[0].toUpperCase()
+                    : '+',
                 hasStory: mine != null,
               ),
               ...others.map((s) {
@@ -105,7 +115,9 @@ class StoriesStrip extends StatelessWidget {
   }
 
   Widget _bubble(BuildContext context,
-      {required String label, required String initial, required bool hasStory}) {
+      {required String label,
+      required String initial,
+      required bool hasStory}) {
     return GestureDetector(
       onTap: () => _openStories(context),
       child: SizedBox(
@@ -117,7 +129,8 @@ class StoriesStrip extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: hasStory ? ColorConstants.themeColor : Colors.transparent,
+                  color:
+                      hasStory ? ColorConstants.themeColor : Colors.transparent,
                   width: 2.5,
                 ),
               ),
@@ -125,11 +138,17 @@ class StoriesStrip extends StatelessWidget {
                 radius: 26,
                 backgroundColor: ColorConstants.policeBlue,
                 child: Text(initial,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18)),
               ),
             ),
             const SizedBox(height: 4),
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12)),
           ],
         ),
       ),
@@ -254,7 +273,9 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
         lastTs: (data['lastTimestamp'] as num?)?.toInt() ??
             (data['createdAt'] as num?)?.toInt() ??
             0,
-        unread: ((data['unreadCounts'] as Map?)?[_currentUserId] as num?)?.toInt() ?? 0,
+        unread: ((data['unreadCounts'] as Map?)?[_currentUserId] as num?)
+                ?.toInt() ??
+            0,
       ));
     }
 
@@ -264,10 +285,12 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
       switch (_filter) {
         case _ChatFilter.todos:
           return true;
-        case _ChatFilter.noLeidos:
-          return e.unread > 0;
+        case _ChatFilter.chats:
+          return !e.isGroup;
         case _ChatFilter.grupos:
-          return e.isGroup;
+          return e.isGroup && !e.isTraspaso;
+        case _ChatFilter.traspasos:
+          return e.isTraspaso;
       }
     }).toList()
       ..sort((a, b) => b.lastTs.compareTo(a.lastTs));
@@ -278,23 +301,30 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
     if (ts <= 0) return '';
     final dt = DateTime.fromMillisecondsSinceEpoch(ts);
     final now = DateTime.now();
-    final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
-    final hm = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    final isToday =
+        dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    final hm =
+        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
     if (isToday) return hm;
     final yesterday = now.subtract(const Duration(days: 1));
-    if (dt.year == yesterday.year && dt.month == yesterday.month && dt.day == yesterday.day) {
+    if (dt.year == yesterday.year &&
+        dt.month == yesterday.month &&
+        dt.day == yesterday.day) {
       return 'Ayer';
     }
     return '${dt.day}/${dt.month}';
   }
 
+  void _openContacts() {
+    Navigator.push(
+        context, MaterialPageRoute(builder: (_) => const ContactsPage()));
+  }
+
   void _open(_Entry e) {
     if (e.isGroup) {
-      FirebaseFirestore.instance
-          .collection('groups')
-          .doc(e.id)
-          .set({'unreadCounts': {_currentUserId: 0}}, SetOptions(merge: true))
-          .catchError((_) => null);
+      FirebaseFirestore.instance.collection('groups').doc(e.id).set({
+        'unreadCounts': {_currentUserId: 0}
+      }, SetOptions(merge: true)).catchError((_) => null);
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -323,7 +353,8 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
               peerId: e.id,
               peerAvatar: e.avatar,
               peerNickname: e.name,
-              customGroupChatId: e.groupChatId.contains('-') ? e.groupChatId : null,
+              customGroupChatId:
+                  e.groupChatId.contains('-') ? e.groupChatId : null,
             ),
           ),
         ),
@@ -331,130 +362,153 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
     }
   }
 
-  void _openContacts() {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => const ContactsPage()));
-  }
+  static const _bgSoft = Color(0xFFF0F2F5);
+  static const _chipOn = Color(0xFFD9FDD3);
+  static const _chipOnText = Color(0xFF15603E);
+  static const _avatarBg = Color(0xFFDFE5E7);
 
-  Widget _quickAction(IconData icon, String label, VoidCallback onTap) {
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Column(
-            children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: ColorConstants.themeColor.withValues(alpha: 0.12),
-                child: Icon(icon, color: ColorConstants.themeColor, size: 20),
+  Widget _chip(String label, _ChatFilter value) {
+    final selected = _filter == value;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: selected ? _chipOn : Colors.white,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: selected ? Colors.transparent : const Color(0xFFD1D7DB),
+          ),
+        ),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: () => setState(() => _filter = value),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: selected ? _chipOnText : ColorConstants.textSecondary,
               ),
-              const SizedBox(height: 4),
-              Text(label, style: const TextStyle(fontSize: 11, color: ColorConstants.textSecondary)),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _chip(String label, _ChatFilter value) {
-    final selected = _filter == value;
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: ChoiceChip(
-        label: Text(label),
-        selected: selected,
-        onSelected: (_) => setState(() => _filter = value),
-        selectedColor: ColorConstants.themeColor,
-        labelStyle: TextStyle(
-          color: selected ? Colors.white : ColorConstants.textSecondary,
-          fontWeight: FontWeight.w600,
-        ),
-        backgroundColor: ColorConstants.cardWhite,
-        showCheckmark: false,
-      ),
+  Widget _avatar(_Entry e) {
+    final url = e.isGroup ? e.groupImage : e.avatar;
+    final initial = e.name.isNotEmpty ? e.name[0].toUpperCase() : '?';
+    final fallback = e.isGroup
+        ? const Icon(Icons.group, color: Colors.white, size: 28)
+        : Text(initial,
+            style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+                fontSize: 20));
+    if (url.isNotEmpty) {
+      return CircleAvatar(
+        radius: 28,
+        backgroundColor: _avatarBg,
+        backgroundImage: NetworkImage(url),
+        onBackgroundImageError: (_, __) {},
+      );
+    }
+    return CircleAvatar(
+      radius: 28,
+      backgroundColor: const Color(0xFF8696A0),
+      child: fallback,
     );
   }
 
   Widget _row(_Entry e) {
     final hasUnread = e.unread > 0;
-    final initial = e.name.isNotEmpty ? e.name[0].toUpperCase() : '?';
-    final color = e.isGroup ? ColorConstants.policeBlue : ColorConstants.themeColor;
+    final subtitle = e.lastMessage.isNotEmpty
+        ? e.lastMessage
+        : (e.isGroup && e.description.isNotEmpty ? e.description : '');
     return InkWell(
       onTap: () => _open(e),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 24,
-              backgroundColor: color,
-              child: e.isGroup
-                  ? const Icon(Icons.group, color: Colors.white)
-                  : Text(initial, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ),
-            const SizedBox(width: 12),
+            _avatar(e),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    e.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
-                      color: ColorConstants.textPrimary,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          e.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w600,
+                            color: ColorConstants.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _formatTime(e.lastTs),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: hasUnread
+                              ? ColorConstants.themeColor
+                              : ColorConstants.textSecondary,
+                          fontWeight:
+                              hasUnread ? FontWeight.w600 : FontWeight.w400,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 3),
-                  Text(
-                    e.lastMessage.isNotEmpty
-                        ? e.lastMessage
-                        : (e.isGroup && e.description.isNotEmpty ? e.description : ' '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: hasUnread ? ColorConstants.textPrimary : ColorConstants.textSecondary,
-                      fontWeight: hasUnread ? FontWeight.w600 : FontWeight.w400,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: hasUnread
+                                ? ColorConstants.textPrimary
+                                : ColorConstants.textSecondary,
+                            fontWeight:
+                                hasUnread ? FontWeight.w500 : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      if (hasUnread) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          constraints: const BoxConstraints(minWidth: 21),
+                          height: 21,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          alignment: Alignment.center,
+                          decoration: const BoxDecoration(
+                            color: ColorConstants.themeColor,
+                            borderRadius: BorderRadius.all(Radius.circular(11)),
+                          ),
+                          child: Text(
+                            e.unread > 99 ? '99+' : '${e.unread}',
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),
-            ),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  _formatTime(e.lastTs),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: hasUnread ? ColorConstants.themeColor : ColorConstants.greyColor,
-                    fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w400,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                if (hasUnread)
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 20),
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: const BoxDecoration(
-                      color: ColorConstants.themeColor,
-                      borderRadius: BorderRadius.all(Radius.circular(12)),
-                    ),
-                    child: Text(
-                      e.unread > 99 ? '99+' : '${e.unread}',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                    ),
-                  )
-                else
-                  const SizedBox(height: 20),
-              ],
             ),
           ],
         ),
@@ -470,65 +524,113 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
     final loading = !_chatsLoaded || !_groupsLoaded;
     final entries = _buildEntries();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          child: TextField(
-            onChanged: (v) => setState(() => _query = v),
-            decoration: InputDecoration(
-              hintText: 'Buscar chats o grupos',
-              prefixIcon: const Icon(Icons.search, color: ColorConstants.greyColor),
-              isDense: true,
-              filled: true,
-              fillColor: ColorConstants.cardWhite,
-              contentPadding: const EdgeInsets.symmetric(vertical: 10),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(24),
-                borderSide: BorderSide.none,
+    return Container(
+      color: Colors.white,
+      child: Stack(
+        children: [
+          CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Container(
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: _bgSoft,
+                          borderRadius: BorderRadius.circular(21),
+                        ),
+                        child: TextField(
+                          onChanged: (v) => setState(() => _query = v),
+                          style: const TextStyle(fontSize: 15),
+                          decoration: const InputDecoration(
+                            hintText: 'Buscar',
+                            hintStyle:
+                                TextStyle(color: ColorConstants.textSecondary),
+                            prefixIcon: Icon(Icons.search,
+                                color: ColorConstants.textSecondary),
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(vertical: 11),
+                          ),
+                        ),
+                      ),
+                    ),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                      child: Row(
+                        children: [
+                          _chip('Todos', _ChatFilter.todos),
+                          _chip('Chats', _ChatFilter.chats),
+                          _chip('Grupos', _ChatFilter.grupos),
+                          _chip('Traspasos', _ChatFilter.traspasos),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (loading)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: CircularProgressIndicator(
+                        color: ColorConstants.themeColor),
+                  ),
+                )
+              else if (entries.isEmpty)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Text('Sin conversaciones.',
+                        style: TextStyle(color: ColorConstants.textSecondary)),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.only(bottom: 90),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) => Column(
+                        children: [
+                          _row(entries[i]),
+                          if (i < entries.length - 1)
+                            const Divider(
+                              height: 1,
+                              thickness: 0.5,
+                              indent: 84,
+                              color: Color(0xFFE9EDEF),
+                            ),
+                        ],
+                      ),
+                      childCount: entries.length,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          Positioned(
+            right: 16,
+            bottom: 16,
+            child: SizedBox(
+              width: 56,
+              height: 56,
+              child: FloatingActionButton(
+                elevation: 2,
+                backgroundColor: ColorConstants.themeColor,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+                onPressed: _openContacts,
+                child: const Icon(Icons.add_comment_outlined,
+                    color: Colors.white, size: 26),
               ),
             ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
-          child: Row(
-            children: [
-              _quickAction(Icons.call, 'Audio', () => _openContacts()),
-              _quickAction(Icons.videocam, 'Video', () => _openContacts()),
-              _quickAction(Icons.camera_alt_outlined, 'Cámara', () => _openContacts()),
-              _quickAction(Icons.attach_file, 'Archivos', () => _openContacts()),
-            ],
-          ),
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-          child: Row(
-            children: [
-              _chip('Todos', _ChatFilter.todos),
-              _chip('No leídos', _ChatFilter.noLeidos),
-              _chip('Grupos', _ChatFilter.grupos),
-            ],
-          ),
-        ),
-        Expanded(
-          child: loading
-              ? const Center(child: CircularProgressIndicator(color: ColorConstants.themeColor))
-              : entries.isEmpty
-                  ? const Center(
-                      child: Text('Sin conversaciones.',
-                          style: TextStyle(color: ColorConstants.greyColor)),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.only(bottom: 18),
-                      itemCount: entries.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
-                      itemBuilder: (_, i) => _row(entries[i]),
-                    ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

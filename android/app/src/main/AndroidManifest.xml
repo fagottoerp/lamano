@@ -107,6 +107,9 @@
             android:foregroundServiceType="location"
             android:stopWithTask="false"
             android:exported="false" />
+        <receiver
+            android:name="com.pravera.flutter_foreground_task.service.RebootReceiver"
+            tools:node="remove" />
 
         <!-- Agora: microphone/camera foreground service (required Android 14+) -->
         <service
@@ -114,16 +117,6 @@
             android:foregroundServiceType="microphone|camera"
             android:exported="false"
             android:stopWithTask="true" />
-
-        <!-- Auto-restart service after device reboot -->
-        <receiver
-            android:name="com.pravera.flutter_foreground_task.receiver.BootReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
 
     </application>
 
