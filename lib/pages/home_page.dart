@@ -23,6 +23,8 @@ import 'package:flutter_chat_demo/pages/admin_group_manage_page.dart';
 import 'package:flutter_chat_demo/pages/contacts_page.dart';
 import 'package:flutter_chat_demo/pages/traspasos_activos_page.dart';
 import 'package:flutter_chat_demo/pages/recent_chats_page.dart';
+import 'package:flutter_chat_demo/pages/stories_page.dart';
+import 'package:flutter_chat_demo/pages/unified_chats_list.dart';
 import 'package:flutter_chat_demo/widgets/mapa_mantencion.dart';
 import 'motoboy_orders_page.dart';
 import 'temp_chats_page.dart';
@@ -1347,43 +1349,16 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             children: [
               const SizedBox(height: 12),
 
-              // ── Grupos ────────────────────────────────────────
-              Row(
-                children: const [
-                  Icon(Icons.group_outlined, color: ColorConstants.themeColor, size: 18),
-                  SizedBox(width: 6),
-                  Text('Grupos',
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: ColorConstants.textPrimary,
-                          letterSpacing: 0.3)),
-                ],
+              // ── Estados (arriba, estilo WhatsApp) ─────────────
+              StoriesStrip(
+                currentUserId: _currentUserId,
+                currentNickname:
+                    _authProvider.prefs.getString(FirestoreConstants.nickname) ?? 'Usuario',
               ),
-              const SizedBox(height: 10),
-              // Grupos ocupan solo lo que necesitan (con scroll propio si son muchos)
-              Flexible(
-                child: SingleChildScrollView(child: _buildGroupsSection()),
-              ),
+              const SizedBox(height: 4),
 
-              const SizedBox(height: 16),
-
-              // ── Chats (siempre debajo de grupos, estilo WhatsApp) ───────────
-              Row(
-                children: const [
-                  Icon(Icons.chat_bubble_outline, color: ColorConstants.themeColor, size: 18),
-                  SizedBox(width: 6),
-                  Text('Chats',
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: ColorConstants.textPrimary,
-                          letterSpacing: 0.3)),
-                ],
-              ),
-              const SizedBox(height: 10),
-              // Lista perezosa: solo se construyen los chats visibles
-              const Expanded(child: RecentChatsPage()),
+              // ── Chats y grupos unificados (orden de última actividad) ──
+              Expanded(child: UnifiedChatsList()),
             ],
           ),
         ),
