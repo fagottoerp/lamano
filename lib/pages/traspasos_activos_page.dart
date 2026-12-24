@@ -21,6 +21,7 @@ class TraspasosActivosPage extends StatefulWidget {
 
 class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
   List<Map<String, dynamic>> _traspasos = [];
+  List<Map<String, dynamic>> _sucursales = [];
   bool _loading = true;
   bool _errorCarga = false;
   String _userId = '';
@@ -67,9 +68,11 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
 
       if (data['success'] == true) {
         final traspasos = List<Map<String, dynamic>>.from(data['traspasos'] ?? []);
+        final sucursales = List<Map<String, dynamic>>.from(data['sucursales'] ?? []);
         if (mounted) {
           setState(() {
             _traspasos = traspasos;
+            _sucursales = sucursales;
             _loading = false;
             _errorCarga = false;
           });
@@ -145,6 +148,41 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
       return;
     }
 
+    final metodo = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Cómo quieres recibir tu aporte?'),
+        content: const Text('Depósito a tu cuenta, o efectivo (irás a buscarlo a una sucursal).'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'efectivo'), child: const Text('Efectivo')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, 'deposito'), child: const Text('Depósito')),
+        ],
+      ),
+    );
+    if (metodo == null) return;
+
+    String? branchId;
+    if (metodo == 'efectivo') {
+      final sucursales = _sucursales;
+      if (sucursales.isEmpty) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No hay sucursales disponibles')),
+        );
+        return;
+      }
+      branchId = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('¿En qué sucursal buscarás el efectivo?'),
+          children: sucursales.map((s) => SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, s['id'].toString()),
+            child: Text(s['name']?.toString() ?? 'Sucursal'),
+          )).toList(),
+        ),
+      );
+      if (branchId == null) return;
+    }
+
     try {
       final resp = await http.post(
         Uri.parse('http://93.127.135.73/lamano/api_traspaso_datos_cuenta.php'),
@@ -158,6 +196,8 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
           'tipo_cuenta': tipoCtrl.text.trim(),
           'numero_cuenta': numeroCtrl.text.trim(),
           'email': emailCtrl.text.trim(),
+          'metodo_aporte': metodo,
+          if (branchId != null) 'branch_id': branchId,
         },
       ).timeout(const Duration(seconds: 15));
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -1051,6 +1091,24 @@ class _TraspasosActivosPageState extends State<TraspasosActivosPage> {
                                           padding: const EdgeInsets.symmetric(vertical: 10),
                                         ),
                                         onPressed: () => _subirDatosCuenta(t, mi),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  if (cuentaOk && fin != null && (double.tryParse('${fin['faltante']}') ?? 0) > 0) ...[
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.red.shade50,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: Colors.red.shade300),
+                                      ),
+                                      child: Text(
+                                        'Paso 2: la misión no puede continuar sin el dinero.\n'
+                                        'Presupuesto: ${_clp(fin['presupuesto'])} · Aportado: ${_clp(fin['aportado'])} · Falta: ${_clp(fin['faltante'])}\n'
+                                        'Se desbloquea cuando el depósito esté recibido o el cajero confirme que fuiste a buscar el efectivo.',
+                                        style: const TextStyle(fontSize: 12, color: Colors.red),
                                       ),
                                     ),
                                     const SizedBox(height: 8),

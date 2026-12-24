@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/firestore_constants.dart';
+import 'gastos_aprobados_page.dart';
 
 const _apiBase = 'http://93.127.135.73/lamano/api_mi_perfil.php';
 const _green = Color(0xFF22C58B);
@@ -222,6 +223,7 @@ class _PortadaPerfil extends StatelessWidget {
             _AccesoPerfil('Anticipo transferencia', Icons.account_balance, const Color(0xFF4C6EF5), () => DefaultTabController.of(context).animateTo(3)),
             _AccesoPerfil('Ver historial', Icons.history, const Color(0xFFF59F00), () => DefaultTabController.of(context).animateTo(4)),
             _AccesoPerfil('Resumen financiero', Icons.insights, const Color(0xFF9C36B5), () => DefaultTabController.of(context).animateTo(5)),
+            _AccesoPerfil('Gastos aprobados', Icons.fact_check, const Color(0xFF2B8A3E), () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GastosAprobadosPage()))),
           ],
         ),
         if (movimientos.isNotEmpty) ...[
