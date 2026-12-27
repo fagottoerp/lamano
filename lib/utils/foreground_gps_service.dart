@@ -25,8 +25,8 @@ void initForegroundTaskConfig() {
     ),
     foregroundTaskOptions: ForegroundTaskOptions(
       eventAction: ForegroundTaskEventAction.nothing(),
-      autoRunOnBoot: false,
-      autoRunOnMyPackageReplaced: false,
+      autoRunOnBoot: true,
+      autoRunOnMyPackageReplaced: true,
       allowWakeLock: true,
       allowWifiLock: true,
     ),

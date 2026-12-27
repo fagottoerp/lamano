@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/firestore_constants.dart';
 import '../services/gps_ws_service.dart';
+import 'foreground_gps_service.dart';
 
 /// Comparte la ubicación en tiempo real por el WebSocket propio.
 ///
@@ -19,28 +21,48 @@ class LocationTracker {
   static final LocationTracker instance = LocationTracker._();
 
   bool _running = false;
+  bool _paused = false;
 
   bool get isRunning => _running;
+
+  /// Estado visible en la app (botón "Compartir ubicación").
+  final ValueNotifier<bool> sharing = ValueNotifier<bool>(false);
 
   Future<void> start(String userId, String nickname) async {
     if (_running) return;
     final id = await _lamanoId();
     if (id == null) return;
     _running = true;
+    _paused = false;
+    sharing.value = true;
     await GpsWsService.instance.startSharing(id);
   }
 
-  /// Geolocator ya mantiene este stream mediante su propia notificación
-  /// foreground. No se inicia un segundo servicio al minimizar.
-  void pause() {
-    if (!_running) return;
+  /// Botón "Compartir ubicación": activa o apaga el envío de posición.
+  Future<void> toggle(String userId, String nickname) async {
+    if (_running) {
+      await stop(userId);
+    } else {
+      await start(userId, nickname);
+    }
   }
 
-  /// Si Android eliminó el stream mientras estaba en segundo plano, lo repone.
+  /// La app pasa a segundo plano: el servicio de fondo toma el envío.
+  void pause() {
+    if (!_running || _paused) return;
+    _paused = true;
+    GpsWsService.instance.stopSharing(notify: false);
+    startForegroundGps();
+  }
+
+  /// La app vuelve a primer plano: el servicio de fondo se detiene y este
+  /// tracker vuelve a enviar.
   void resume() {
-    if (!_running || GpsWsService.instance.isSharing) return;
+    if (!_running || !_paused) return;
+    _paused = false;
+    stopForegroundGps();
     _lamanoId().then((id) {
-      if (id != null && _running) {
+      if (id != null && _running && !_paused) {
         GpsWsService.instance.startSharing(id);
       }
     });
@@ -48,6 +70,9 @@ class LocationTracker {
 
   Future<void> stop(String userId) async {
     _running = false;
+    _paused = false;
+    sharing.value = false;
+    await stopForegroundGps();
     await GpsWsService.instance.stopSharing();
   }
 

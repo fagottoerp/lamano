@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -122,6 +123,7 @@ class GpsWsService {
           try {
             final data = jsonDecode(raw as String) as Map<String, dynamic>;
             _applyToPositions(data);
+            _handleMapaMessage(data);
             _messages.add(data);
           } catch (_) {}
         },
@@ -189,4 +191,87 @@ class GpsWsService {
       _scheduleReconnect();
     }
   }
+
+  // ---------------- Mapa (datos vía WebSocket, sin Firestore) ----------------
+
+  /// Cambios en vivo de cualquier documento del mapa: {coleccion, id, data|null (borrado)}.
+  final _mapaCambios = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get mapaCambios => _mapaCambios.stream;
+
+  final Map<String, List<Completer<List<MapaDoc>>>> _listaPendiente = {};
+  final List<Completer<String>> _fotoPendiente = [];
+
+  void _handleMapaMessage(Map<String, dynamic> data) {
+    switch (data['type']) {
+      case 'mapa_lista':
+        final col = data['coleccion'] as String? ?? '';
+        final docs = ((data['docs'] as List?) ?? const [])
+            .map((d) => MapaDoc.fromJson(col, d as Map<String, dynamic>))
+            .toList();
+        final cola = _listaPendiente[col];
+        if (cola != null && cola.isNotEmpty) cola.removeAt(0).complete(docs);
+        break;
+      case 'mapa_cambio':
+        _mapaCambios.add(data);
+        break;
+      case 'mapa_foto_ok':
+        if (_fotoPendiente.isEmpty) break;
+        final c = _fotoPendiente.removeAt(0);
+        if (data['ok'] == true) {
+          c.complete(data['url'] as String);
+        } else {
+          c.completeError(StateError(data['error'] as String? ?? 'error al subir foto'));
+        }
+        break;
+    }
+  }
+
+  void _requireConnected() {
+    if (_channel == null) throw StateError('Sin conexión al servidor de mapa');
+  }
+
+  /// Lee todos los documentos de una colección del mapa.
+  Future<List<MapaDoc>> mapaLista(String coleccion) {
+    _requireConnected();
+    final c = Completer<List<MapaDoc>>();
+    _listaPendiente.putIfAbsent(coleccion, () => []).add(c);
+    _send({'type': 'mapa_lista', 'coleccion': coleccion});
+    return c.future.timeout(const Duration(seconds: 10));
+  }
+
+  /// Crea o reemplaza un documento. Con [merge] combina solo los campos enviados.
+  void mapaSet(String coleccion, String id, Map<String, dynamic> data, {bool merge = false}) {
+    _requireConnected();
+    _send({'type': 'mapa_set', 'coleccion': coleccion, 'id': id, 'data': data, 'merge': merge});
+  }
+
+  void mapaDelete(String coleccion, String id) {
+    _requireConnected();
+    _send({'type': 'mapa_delete', 'coleccion': coleccion, 'id': id});
+  }
+
+  /// Sube una foto (base64) a la carpeta del servidor. Devuelve la URL pública.
+  Future<String> mapaSubirFoto(Uint8List bytes, String ext) {
+    _requireConnected();
+    final c = Completer<String>();
+    _fotoPendiente.add(c);
+    _send({'type': 'mapa_foto', 'ext': ext, 'base64': base64Encode(bytes)});
+    return c.future.timeout(const Duration(seconds: 30));
+  }
+}
+
+/// Documento del mapa recibido por WebSocket. Misma forma que un DocumentSnapshot
+/// (id + data()), para que los parsers del mapa no cambien.
+class MapaDoc {
+  final String coleccion;
+  final String id;
+  final Map<String, dynamic> _data;
+
+  const MapaDoc(this.coleccion, this.id, this._data);
+
+  factory MapaDoc.fromJson(String coleccion, Map<String, dynamic> json) =>
+      MapaDoc(coleccion, json['id'] as String, Map<String, dynamic>.from(json['data'] as Map));
+
+  Map<String, dynamic> data() => _data;
+  bool get exists => true;
 }

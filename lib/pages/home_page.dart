@@ -24,7 +24,8 @@ import 'package:flutter_chat_demo/pages/contacts_page.dart';
 import 'package:flutter_chat_demo/pages/traspasos_activos_page.dart';
 import 'package:flutter_chat_demo/pages/perfil_dashboard_page.dart';
 import 'package:flutter_chat_demo/pages/unified_chats_list.dart';
-import 'package:flutter_chat_demo/widgets/mapa_mantencion.dart';
+import 'package:flutter_chat_demo/pages/mapa_mundis_page.dart';
+import 'package:flutter_chat_demo/pages/actividad_usuarios_page.dart';
 import 'motoboy_orders_page.dart';
 import 'temp_chats_page.dart';
 import 'package:geolocator/geolocator.dart';
@@ -61,7 +62,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final Map<String, Map<String, dynamic>> _pendingNotifs = {};
   static const String _notifGroupKey = 'com.lamano.chat.MSG_GROUP';
   // Pestaña "Red" (mapa) oculta para reducir consumo. Poner true para reactivar.
-  static const bool _mostrarRed = false;
+  static const bool _mostrarRed = true;
   int get _homeTabIndex => _mostrarRed ? 1 : 0;
   int _selectedTab = _mostrarRed ? 1 : 0;
   int _orderBadge = 0;
@@ -943,6 +944,29 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: Icon(Icons.lock_clock, color: Colors.redAccent),
               ),
             ),
+          if (_mostrarRed && _selectedTab == 0)
+            ValueListenableBuilder<bool>(
+              valueListenable: LocationTracker.instance.sharing,
+              builder: (_, activo, __) => _buildTopAction(
+                icon: activo ? Icons.location_on : Icons.location_off_outlined,
+                tooltip: activo ? 'Dejar de compartir ubicación' : 'Compartir mi ubicación',
+                label: activo ? 'Compartiendo' : 'Compartir',
+                onTap: () => LocationTracker.instance.toggle(
+                  _currentUserId,
+                  _authProvider.prefs.getString(FirestoreConstants.nickname) ?? 'Usuario',
+                ),
+              ),
+            ),
+          if (_mostrarRed && _selectedTab == 0 && _isAdmin)
+            _buildTopAction(
+              icon: Icons.people_alt_outlined,
+              tooltip: 'Ver actividad de usuarios en tiempo real',
+              label: 'Actividad',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ActividadUsuariosPage()),
+              ),
+            ),
           if (_isAdmin)
             _buildTopAction(
               icon: Icons.group_add_outlined,
@@ -983,7 +1007,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       body: IndexedStack(
         index: _selectedTab,
         children: [
-          if (_mostrarRed) const MapaMantencion(),
+          if (_mostrarRed) const MapaMundisPage(),
           _buildHomeBody(),
           if (_canSeeTempChats) const TempChatsPage(),
           if (_canSeeCaminadorMenu) _buildCaminadorTab(),

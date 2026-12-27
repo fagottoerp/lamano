@@ -2,16 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import 'package:flutter_chat_demo/constants/constants.dart';
 import 'package:flutter_chat_demo/services/gps_ws_service.dart';
-import 'package:flutter_chat_demo/utils/polling_stream.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -68,15 +65,16 @@ class _MapaMundisPageState extends State<MapaMundisPage>
   ];
 
   final MapController _mapController = MapController();
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FlutterLocalNotificationsPlugin _localNotif = FlutterLocalNotificationsPlugin();
 
-  StreamSubscription<QuerySnapshot>? _alertsSub;
-  StreamSubscription<QuerySnapshot>? _zonesSub;
-  StreamSubscription<QuerySnapshot>? _safePlacesSub;
+  // Datos del mapa vía WebSocket (sin Firestore): colección -> docs por id
+  final Map<String, Map<String, MapaDoc>> _mapaDocs = {};
+  final Map<String, StreamSubscription<Map<String, dynamic>>> _mapaColSubs = {};
+  final Map<String, Timer> _mapaColTimers = {};
+
+  Timer? _alertVisibilityTimer;
   StreamSubscription<Position>? _positionSub;
   Timer? _dispatchRotateTimer;
-  Timer? _alertVisibilityTimer;
   Timer? _proximityBannerTimer;
   Timer? _bancoReloadTimer;
   StreamSubscription<Position>? _traspasoPosSub;
@@ -98,18 +96,8 @@ class _MapaMundisPageState extends State<MapaMundisPage>
   
   // Waze police controls (GTA style)
   List<Map<String, dynamic>> _wazePoliceControls = const [];
-  StreamSubscription<QuerySnapshot>? _wazeControlsSub;
   
-  // Misión Puerto group members tracking
-  static const String _misionPuertoGroupId = 'dVdziSejP7V6vag2qhZb';
-  List<String> _misionPuertoMembers = const [];
-  Map<String, Map<String, dynamic>> _misionPuertoLocations = {};
-  StreamSubscription<DocumentSnapshot>? _misionPuertoGroupSub;
-  StreamSubscription<QuerySnapshot>? _misionPuertoLocationsSub;
-  VoidCallback? _misionPuertoRemove;
   VoidCallback? _allUsersRemove;
-  StreamSubscription<QuerySnapshot>? _allUsersLocationsSub;
-  bool _isMisionPuertoMember = false;
 
   Position? _myPosition;
   bool _loading = true;
@@ -159,19 +147,18 @@ class _MapaMundisPageState extends State<MapaMundisPage>
   // Layer visibility state for mobile filter UI
   final Map<String, bool> _layerVisible = {
     'map': true,
-    'carabineros': true,
-    'pdi': true,
-    'bencineras': true,
-    'pois': true,
-    'bancoestado': true,
-    'cajavecina': true,
-    'criticos': true,
-    'peajes': true,
+    'carabineros': false,
+    'pdi': false,
+    'bencineras': false,
+    'pois': false,
+    'bancoestado': false,
+    'cajavecina': false,
+    'criticos': false,
+    'peajes': false,
     'citizen': true,
-    'rapidas': true,
-    'zones': true,
-    'wazeControls': true,
-    'misionPuerto': true,
+    'rapidas': false,
+    'zones': false,
+    'wazeControls': false,
     'usuarios': true,
     'traffic': false,
     'transit': false,
@@ -232,6 +219,11 @@ class _MapaMundisPageState extends State<MapaMundisPage>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('Filtrar capas', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              const Text(
+                'Los filtros están desactivados. Actívalos aquí para ver esas capas en el mapa.',
+                style: TextStyle(fontSize: 13, color: Colors.black54),
+              ),
               const SizedBox(height: 16),
               Wrap(
                 spacing: 8,
@@ -249,8 +241,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
                   _buildFilterChip('🚔', 'Controles Waze', 'wazeControls'),
                   _buildFilterChip('🏦', 'BancoEstado', 'bancoestado'),
                   _buildFilterChip('💳', 'Cajas Vecinas', 'cajavecina'),
-                  if (_isAdmin) _buildFilterChip('👥', 'Usuarios', 'usuarios'),
-                  if (_isMisionPuertoMember) _buildFilterChip('🎯', 'Misión Puerto', 'misionPuerto'),
+                  _buildFilterChip('👥', 'Usuarios', 'usuarios'),
                 ],
               ),
               const SizedBox(height: 16),
@@ -283,14 +274,12 @@ class _MapaMundisPageState extends State<MapaMundisPage>
 
   @override
   void dispose() {
-    _alertsSub?.cancel();
-    _zonesSub?.cancel();
-    _safePlacesSub?.cancel();
-    _wazeControlsSub?.cancel();
-    _misionPuertoGroupSub?.cancel();
-    _misionPuertoLocationsSub?.cancel();
-    _misionPuertoRemove?.call();
-    _allUsersLocationsSub?.cancel();
+    for (final s in _mapaColSubs.values) {
+      s.cancel();
+    }
+    for (final t in _mapaColTimers.values) {
+      t.cancel();
+    }
     _allUsersRemove?.call();
     _positionSub?.cancel();
     _traspasosLocationsSub?.cancel();
@@ -370,11 +359,12 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       });
 
       _focusInitial();
+      final myId = int.tryParse(_currentUserId);
+      if (myId != null) GpsWsService.instance.connect(myId);
       _listenLiveAlerts();
       _listenGeoZones();
       _listenSafePlaces();
       _listenWazePoliceControls();
-      _listenMisionPuertoGroup();
       _listenAllUsersLocationsForAdmin();
       _startPositionTracking();
       _startAutoShareForTraspasos(); // <── Auto-compartir GPS para traspasos
@@ -1146,20 +1136,14 @@ class _MapaMundisPageState extends State<MapaMundisPage>
     if (uid == null || uid.isEmpty) return;
     final helping = _activeAlerts.where((a) => a.helperMembers.any((h) => h.uid == uid)).toList();
     for (final alert in helping) {
-      final doc = _firestore.collection(_alertsCollection).doc(alert.id);
-      await _firestore.runTransaction((tx) async {
-        final snap = await tx.get(doc);
-        if (!snap.exists) return;
-        final data = snap.data() as Map<String, dynamic>;
-        final raw = (data['helperMembers'] as List<dynamic>? ?? const []);
-        final next = raw.map((entry) => Map<String, dynamic>.from(entry as Map)).toList();
-        final idx = next.indexWhere((entry) => '${entry['uid']}' == uid);
-        if (idx == -1) return;
-        next[idx]['lat'] = p.latitude;
-        next[idx]['lng'] = p.longitude;
-        next[idx]['updatedAtMs'] = DateTime.now().millisecondsSinceEpoch;
-        tx.update(doc, {'helperMembers': next});
-      });
+      final raw = _mapaDocs[_alertsCollection]?[alert.id]?.data()['helperMembers'] as List<dynamic>? ?? const [];
+      final next = raw.map((entry) => Map<String, dynamic>.from(entry as Map)).toList();
+      final idx = next.indexWhere((entry) => '${entry['uid']}' == uid);
+      if (idx == -1) continue;
+      next[idx]['lat'] = p.latitude;
+      next[idx]['lng'] = p.longitude;
+      next[idx]['updatedAtMs'] = DateTime.now().millisecondsSinceEpoch;
+      GpsWsService.instance.mapaSet(_alertsCollection, alert.id, {'helperMembers': next}, merge: true);
     }
   }
 
@@ -1209,17 +1193,49 @@ class _MapaMundisPageState extends State<MapaMundisPage>
   }
 
 
+  /// Carga una colección del mapa por WebSocket y se mantiene al día con los
+  /// cambios en vivo. [refresco] vuelve a evaluar filtros por tiempo.
+  void _escucharColeccion(
+    String col,
+    void Function(List<MapaDoc> docs) alCambiar, {
+    Duration refresco = const Duration(seconds: 60),
+  }) {
+    _mapaColSubs[col]?.cancel();
+    _mapaColTimers[col]?.cancel();
+    final docs = _mapaDocs.putIfAbsent(col, () => <String, MapaDoc>{});
+
+    void emitir() {
+      if (mounted) alCambiar(docs.values.toList());
+    }
+
+    _mapaColSubs[col] = GpsWsService.instance.mapaCambios.listen((c) {
+      if (c['coleccion'] != col) return;
+      final id = c['id'] as String;
+      final raw = c['data'];
+      if (raw == null) {
+        docs.remove(id);
+      } else {
+        docs[id] = MapaDoc(col, id, Map<String, dynamic>.from(raw as Map));
+      }
+      emitir();
+    });
+
+    GpsWsService.instance.mapaLista(col).then((lista) {
+      docs
+        ..clear()
+        ..addEntries(lista.map((d) => MapEntry(d.id, d)));
+      emitir();
+    }, onError: (e) => debugPrint('Error cargando $col: $e'));
+
+    _mapaColTimers[col] = Timer.periodic(refresco, (_) => emitir());
+  }
+
   void _listenLiveAlerts() {
-    _alertsSub?.cancel();
     _alertVisibilityTimer?.cancel();
-    _alertsSub = _firestore
-        .collection(_alertsCollection)
-        .where('status', isEqualTo: 'active')
-        .snapshots()
-        .listen((snap) {
-      if (!mounted) return;
+    _escucharColeccion(_alertsCollection, (docs) {
       final parsed = <_CitizenAlert>[];
-      for (final doc in snap.docs) {
+      for (final doc in docs) {
+        if (doc.data()['status'] != 'active') continue;
         try {
           parsed.add(_CitizenAlert.fromDoc(doc));
         } catch (_) {
@@ -1228,22 +1244,13 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       }
       _allFetchedAlerts = parsed;
       _applyAlertVisibility();
-    });
-
-    _alertVisibilityTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (!mounted) return;
-      _applyAlertVisibility();
-    });
+    }, refresco: const Duration(seconds: 30));
   }
 
   void _listenGeoZones() {
-    _zonesSub?.cancel();
-    _zonesSub = pollQuery(
-          _firestore.collection(_geoZonesCollection).where('status', isEqualTo: 'active'),
-          const Duration(seconds: 60),
-        ).listen((snap) {
-      if (!mounted) return;
-      final zones = snap.docs
+    _escucharColeccion(_geoZonesCollection, (docs) {
+      final zones = docs
+          .where((d) => d.data()['status'] == 'active')
           .map(_GeoZone.fromDoc)
           .where((z) => z.points.length >= 3)
           .toList()
@@ -1254,33 +1261,24 @@ class _MapaMundisPageState extends State<MapaMundisPage>
   }
 
   void _listenSafePlaces() {
-    _safePlacesSub?.cancel();
-    _safePlacesSub = pollQuery(
-      _firestore.collection(_safePlacesCollection).where('status', isEqualTo: 'active'),
-      const Duration(seconds: 60),
-    ).listen((snap) {
-      if (!mounted) return;
+    _escucharColeccion(_safePlacesCollection, (docs) {
       final list = <_SafePlace>[];
-      for (final doc in snap.docs) {
+      for (final doc in docs) {
+        if (doc.data()['status'] != 'active') continue;
         try {
           list.add(_SafePlace.fromDoc(doc));
         } catch (_) {}
       }
       setState(() => _safePlaces = list);
-    }, onError: (_) {});
+    });
   }
 
   void _listenWazePoliceControls() {
-    _wazeControlsSub?.cancel();
-    _wazeControlsSub = pollQuery(
-          _firestore.collection('waze_police_markers'),
-          const Duration(seconds: 60),
-        ).listen((snap) {
-      if (!mounted) return;
+    _escucharColeccion('waze_police_markers', (docs) {
       final now = DateTime.now().millisecondsSinceEpoch;
       final thirtyMinAgo = now - (30 * 60 * 1000);
       final controls = <Map<String, dynamic>>[];
-      for (final doc in snap.docs) {
+      for (final doc in docs) {
         try {
           final data = doc.data();
           final updatedAt = (data['updatedAt'] as num?)?.toInt() ?? 0;
@@ -1299,105 +1297,12 @@ class _MapaMundisPageState extends State<MapaMundisPage>
         } catch (_) {}
       }
       setState(() => _wazePoliceControls = controls);
-    }, onError: (e) {
-      debugPrint('Error listening to waze controls: $e');
     });
-  }
-
-  void _listenMisionPuertoGroup() {
-    _misionPuertoGroupSub?.cancel();
-    _misionPuertoGroupSub = _firestore
-        .collection('groups')
-        .doc(_misionPuertoGroupId)
-        .snapshots()
-        .listen((snap) {
-      if (!mounted) return;
-      if (!snap.exists) {
-        setState(() {
-          _isMisionPuertoMember = false;
-          _misionPuertoMembers = const [];
-        });
-        return;
-      }
-      
-      final data = snap.data() ?? {};
-      final members = List<String>.from(data['members'] ?? []);
-      final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-      final isMember = members.contains(currentUid);
-      
-      setState(() {
-        _misionPuertoMembers = members;
-        _isMisionPuertoMember = isMember;
-      });
-      
-      // Si es miembro, escuchar ubicaciones
-      if (isMember && members.isNotEmpty) {
-        _listenMisionPuertoLocations(members);
-      } else {
-        _misionPuertoLocationsSub?.cancel();
-        _misionPuertoRemove?.call();
-        setState(() => _misionPuertoLocations = {});
-      }
-    }, onError: (e) {
-      debugPrint('Error listening to Misión Puerto group: $e');
-    });
-  }
-
-  void _listenMisionPuertoLocations(List<String> memberUids) {
-    _misionPuertoRemove?.call();
-    final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    final members = memberUids.toSet();
-    void recompute() {
-      if (!mounted) return;
-      final locations = <String, Map<String, dynamic>>{};
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final maxAge = 30 * 60 * 1000; // 30 minutos
-      for (final p in GpsWsService.instance.positions.value.values) {
-        final uid = p['fb_uid'] as String? ?? '';
-        if (uid.isEmpty || uid == currentUid || !members.contains(uid)) continue;
-        final updatedAt = (p['ts'] as num?)?.toInt() ?? 0;
-        if ((now - updatedAt) >= maxAge) continue;
-        final lat = (p['lat'] as num?)?.toDouble() ?? 0.0;
-        final lng = (p['lng'] as num?)?.toDouble() ?? 0.0;
-        if (lat == 0 || lng == 0) continue;
-        double? nearestControlDist;
-        String? nearestControlName;
-        for (final ctrl in _wazePoliceControls) {
-          final dist = _haversineKm(lat, lng, ctrl['lat'] as double, ctrl['lng'] as double);
-          if (nearestControlDist == null || dist < nearestControlDist) {
-            nearestControlDist = dist;
-            nearestControlName = ctrl['location'] as String;
-          }
-        }
-        locations[uid] = {
-          'uid': uid,
-          'nickname': p['name'] ?? 'Usuario',
-          'lat': lat,
-          'lng': lng,
-          'online': true,
-          'updatedAt': updatedAt,
-          'nearestControlDist': nearestControlDist,
-          'nearestControlName': nearestControlName,
-        };
-      }
-      setState(() => _misionPuertoLocations = locations);
-    }
-    GpsWsService.instance.positions.addListener(recompute);
-    _misionPuertoLocationsSub = null;
-    _misionPuertoRemove = () => GpsWsService.instance.positions.removeListener(recompute);
-    recompute();
   }
 
   void _listenAllUsersLocationsForAdmin() {
-    _allUsersLocationsSub?.cancel();
     _allUsersRemove?.call();
     _allUsersRemove = null;
-    if (!_isAdmin) {
-      if (mounted) {
-        setState(() => _allUsersLocations = {});
-      }
-      return;
-    }
 
     void recompute() {
       if (!mounted) return;
@@ -1484,7 +1389,17 @@ class _MapaMundisPageState extends State<MapaMundisPage>
                     'Dibujar delimitación',
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Qué hace: crea una zona en el mapa (por ejemplo peligro o una delimitación de trabajo).\n\n'
+                    '1. Escribe un nombre y elige un color.\n'
+                    '2. Toca "Empezar a dibujar". Luego toca el mapa para marcar cada punto del borde.\n'
+                    '3. Usa Deshacer para quitar el último punto, Cancelar para salir sin guardar.\n'
+                    '4. Toca Guardar cuando termines. La zona queda visible para todos.\n\n'
+                    'Después de guardarla, aparece en el menú Zonas, donde puedes editarla o eliminarla.',
+                    style: TextStyle(fontSize: 13, color: Colors.black87),
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: nameCtrl,
                     maxLength: 80,
@@ -1535,7 +1450,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
                       Expanded(
                         child: FilledButton(
                           onPressed: () => Navigator.of(context).pop(true),
-                          child: const Text('Dibujar'),
+                          child: const Text('Empezar a dibujar'),
                         ),
                       ),
                     ],
@@ -1600,7 +1515,8 @@ class _MapaMundisPageState extends State<MapaMundisPage>
 
     final now = DateTime.now().millisecondsSinceEpoch;
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    final ref = await _firestore.collection(_geoZonesCollection).add({
+    final zoneId = 'zone_${now}_${_currentNickname.hashCode.abs()}';
+    final zoneData = <String, dynamic>{
       'name': name,
       'color': _colorToHex(_zoneDraftColor),
       'points': _zoneDraftPoints
@@ -1611,23 +1527,20 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       'createdAtMs': now,
       'createdByUid': uid,
       'createdByName': _currentNickname,
-    });
+      'schedules': <Map<String, String>>[],
+    };
+    GpsWsService.instance.mapaSet(_geoZonesCollection, zoneId, zoneData);
 
     // After creating, open edit sheet to allow adding schedules immediately
     try {
-      final doc = await ref.get();
-      final data = (doc.data() as Map<String, dynamic>?) ?? <String, dynamic>{};
-      final rawPoints = (data['points'] as List<dynamic>? ?? const []);
-      final points = rawPoints
-          .map((p) => Map<String, dynamic>.from(p as Map))
-          .map((p) => LatLng((p['lat'] as num?)?.toDouble() ?? 0, (p['lng'] as num?)?.toDouble() ?? 0))
-          .where((p) => p.latitude != 0 || p.longitude != 0)
-          .toList();
-      final schedules = (data['schedules'] as List<dynamic>? ?? const [])
-          .map((s) => Map<String, String>.from(s as Map? ?? <String,String>{}))
-          .map((m) => <String,String>{'start': (m['start'] ?? '').toString(), 'end': (m['end'] ?? '').toString(), 'risk': (m['risk'] ?? '').toString()})
-          .toList();
-      final newZone = _GeoZone(id: ref.id, name: (data['name'] ?? 'Zona').toString(), color: _GeoZone._colorFromHex((data['color'] ?? '#D32F2F').toString()), points: points, createdAtMs: (data['createdAtMs'] as num?)?.toInt() ?? 0, schedules: schedules);
+      final newZone = _GeoZone(
+        id: zoneId,
+        name: name,
+        color: _zoneDraftColor,
+        points: List<LatLng>.from(_zoneDraftPoints),
+        createdAtMs: now,
+        schedules: const [],
+      );
       await _openZoneEditSheet(newZone);
     } catch (_) {
       // ignore
@@ -1925,7 +1838,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       'updatedByName': _currentNickname,
     };
     if (newSchedules != null) updateData['schedules'] = newSchedules;
-    await _firestore.collection(_geoZonesCollection).doc(zone.id).update(updateData);
+    GpsWsService.instance.mapaSet(_geoZonesCollection, zone.id, updateData, merge: true);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Delimitación actualizada.')),
@@ -1955,12 +1868,12 @@ class _MapaMundisPageState extends State<MapaMundisPage>
         false;
     if (!mounted || !ok) return;
 
-    await _firestore.collection(_geoZonesCollection).doc(zone.id).update({
+    GpsWsService.instance.mapaSet(_geoZonesCollection, zone.id, {
       'status': 'inactive',
       'deletedAtMs': DateTime.now().millisecondsSinceEpoch,
       'deletedByUid': FirebaseAuth.instance.currentUser?.uid ?? '',
       'deletedByName': _currentNickname,
-    });
+    }, merge: true);
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -2335,7 +2248,8 @@ class _MapaMundisPageState extends State<MapaMundisPage>
     if (chosen == null) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     try {
-      await _firestore.collection(_safePlacesCollection).add({
+      final placeId = 'safe_${now}_${_currentNickname.hashCode.abs()}';
+      GpsWsService.instance.mapaSet(_safePlacesCollection, placeId, {
         'name': name ?? 'Lugar seguro',
         'location': {'lat': pos.latitude, 'lng': pos.longitude},
         'radiusMeters': chosen,
@@ -2635,7 +2549,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
           _safeText(item['description']),
         ].where((e) => e.trim().isNotEmpty).toList();
 
-        await _firestore.collection(_alertsCollection).doc(docId).set({
+        GpsWsService.instance.mapaSet(_alertsCollection, docId, {
           'category': 'api_waze',
           'categoryLabel': _wazeCategoryLabel(item),
           'customIconKey': _wazeCustomIconKey(item),
@@ -2673,7 +2587,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
           'sourceExternalKey': key,
           'sourceType': type,
           'sourceSubtype': subtype,
-        }, SetOptions(merge: true));
+        }, merge: true);
         saved++;
       }
 
@@ -3534,7 +3448,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
     final isPriority = forcePriority || category.isPriorityTemplate;
     final approvedByAdmin = forceApproved || category.isPriorityTemplate;
 
-    final doc = _firestore.collection(_alertsCollection).doc();
+    final docId = 'alert_${now}_${uid.hashCode.abs()}';
     final evidenceItems = <Map<String, dynamic>>[];
     var initialPhotoFailed = false;
 
@@ -3542,15 +3456,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       try {
         final bytes = await initialPhoto.readAsBytes();
         final ext = initialPhoto.name.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-        final ref = FirebaseStorage.instance
-            .ref()
-            .child('citizen_alert_evidence/${doc.id}/${uid}_$now.$ext');
-
-        await ref.putData(
-          bytes,
-          SettableMetadata(contentType: ext == 'png' ? 'image/png' : 'image/jpeg'),
-        );
-        final url = await ref.getDownloadURL();
+        final url = await GpsWsService.instance.mapaSubirFoto(bytes, ext);
         evidenceItems.add({
           'url': url,
           'note': 'Foto inicial de la alerta',
@@ -3563,7 +3469,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       }
     }
 
-    await doc.set({
+    GpsWsService.instance.mapaSet(_alertsCollection, docId, {
       'category': category.key,
       'categoryLabel': customLabel,
       'isHelp': category.isHelp,
@@ -3644,13 +3550,9 @@ class _MapaMundisPageState extends State<MapaMundisPage>
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null || uid.isEmpty) return;
 
-    final doc = _firestore.collection(_alertsCollection).doc(alert.id);
-
-    await _firestore.runTransaction((tx) async {
-      final snap = await tx.get(doc);
-      if (!snap.exists) return;
-      final data = snap.data() as Map<String, dynamic>;
-
+    final data = _rawAlert(alert.id);
+    if (data.isEmpty) return;
+    {
       final confirms = Set<String>.from((data['confirmUids'] as List<dynamic>? ?? const []).map((e) => '$e'));
       final discards = Set<String>.from((data['discardUids'] as List<dynamic>? ?? const []).map((e) => '$e'));
 
@@ -3671,9 +3573,13 @@ class _MapaMundisPageState extends State<MapaMundisPage>
         next['status'] = 'closed';
       }
 
-      tx.update(doc, next);
-    });
+      GpsWsService.instance.mapaSet(_alertsCollection, alert.id, next, merge: true);
+    }
   }
+
+  /// JSON crudo más reciente de una alerta (desde el caché de la colección).
+  Map<String, dynamic> _rawAlert(String id) =>
+      _mapaDocs[_alertsCollection]?[id]?.data() ?? <String, dynamic>{};
 
   Future<void> _assistAlert(_CitizenAlert alert) async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -3699,11 +3605,9 @@ class _MapaMundisPageState extends State<MapaMundisPage>
     final distanceKm = meters / 1000;
     final etaMin = (distanceKm / 35 * 60).clamp(1, 180).round();
 
-    final doc = _firestore.collection(_alertsCollection).doc(alert.id);
-    await _firestore.runTransaction((tx) async {
-      final snap = await tx.get(doc);
-      if (!snap.exists) return;
-      final data = snap.data() as Map<String, dynamic>;
+    final data = _rawAlert(alert.id);
+    if (data.isEmpty) return;
+    {
       final raw = (data['helperMembers'] as List<dynamic>? ?? const []);
       final helpers = raw.map((entry) => Map<String, dynamic>.from(entry as Map)).toList();
       final nextHelper = <String, dynamic>{
@@ -3722,7 +3626,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       } else {
         helpers.add(nextHelper);
       }
-      tx.update(doc, {
+      GpsWsService.instance.mapaSet(_alertsCollection, alert.id, {
         'helperMembers': helpers,
         'helperUid': uid,
         'helperName': helperName,
@@ -3731,8 +3635,8 @@ class _MapaMundisPageState extends State<MapaMundisPage>
         'helperAcceptedAtMs': DateTime.now().millisecondsSinceEpoch,
         'helperLat': _myPosition!.latitude,
         'helperLng': _myPosition!.longitude,
-      });
-    });
+      }, merge: true);
+    }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -3751,22 +3655,9 @@ class _MapaMundisPageState extends State<MapaMundisPage>
     final bytes = await picked.readAsBytes();
     final ts = DateTime.now().millisecondsSinceEpoch;
     final ext = picked.name.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-    final ref = FirebaseStorage.instance
-        .ref()
-        .child('citizen_alert_evidence/${alert.id}/${uid}_$ts.$ext');
-
-    await ref.putData(
-      bytes,
-      SettableMetadata(contentType: ext == 'png' ? 'image/png' : 'image/jpeg'),
-    );
-
-    final url = await ref.getDownloadURL();
-    final doc = _firestore.collection(_alertsCollection).doc(alert.id);
-
-    await _firestore.runTransaction((tx) async {
-      final snap = await tx.get(doc);
-      if (!snap.exists) return;
-      final data = snap.data() as Map<String, dynamic>;
+    final url = await GpsWsService.instance.mapaSubirFoto(bytes, ext);
+    final data = _rawAlert(alert.id);
+    if (data.isNotEmpty) {
       final raw = (data['evidenceItems'] as List<dynamic>? ?? const []);
       final items = raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
 
@@ -3778,8 +3669,8 @@ class _MapaMundisPageState extends State<MapaMundisPage>
         'uploadedAtMs': ts,
       });
 
-      tx.update(doc, {'evidenceItems': items});
-    });
+      GpsWsService.instance.mapaSet(_alertsCollection, alert.id, {'evidenceItems': items}, merge: true);
+    }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -3789,12 +3680,12 @@ class _MapaMundisPageState extends State<MapaMundisPage>
 
   Future<void> _approveAlert(_CitizenAlert alert) async {
     if (!_isAdmin) return;
-    await _firestore.collection(_alertsCollection).doc(alert.id).update({
+    GpsWsService.instance.mapaSet(_alertsCollection, alert.id, {
       'approvedByAdmin': true,
       'approvedAtMs': DateTime.now().millisecondsSinceEpoch,
       'approvedByUid': FirebaseAuth.instance.currentUser?.uid,
       'approvedByName': _currentNickname,
-    });
+    }, merge: true);
   }
 
   Future<void> _setAlertPermanent(_CitizenAlert alert) async {
@@ -3802,44 +3693,41 @@ class _MapaMundisPageState extends State<MapaMundisPage>
     final permanentMs = DateTime.now()
         .add(const Duration(days: 3650))
         .millisecondsSinceEpoch;
-    await _firestore.collection(_alertsCollection).doc(alert.id).update({
+    GpsWsService.instance.mapaSet(_alertsCollection, alert.id, {
       'isPermanent': true,
       'expiresAtMs': permanentMs,
       'permanentByUid': FirebaseAuth.instance.currentUser?.uid,
       'permanentByName': _currentNickname,
       'permanentAtMs': DateTime.now().millisecondsSinceEpoch,
-    });
+    }, merge: true);
   }
 
   Future<void> _removeAlert(_CitizenAlert alert) async {
     if (!_isAdmin) return;
-    await _firestore.collection(_alertsCollection).doc(alert.id).update({
+    GpsWsService.instance.mapaSet(_alertsCollection, alert.id, {
       'status': 'closed',
       'closedByUid': FirebaseAuth.instance.currentUser?.uid,
       'closedByName': _currentNickname,
       'closedAtMs': DateTime.now().millisecondsSinceEpoch,
-    });
+    }, merge: true);
   }
 
   Future<void> _removeAllActiveAlerts() async {
     if (!_isAdmin) return;
-    final snap = await _firestore
-        .collection(_alertsCollection)
-        .where('status', isEqualTo: 'active')
-        .get();
-    if (snap.docs.isEmpty) return;
+    final activas = (_mapaDocs[_alertsCollection]?.values ?? const <MapaDoc>[])
+        .where((d) => d.data()['status'] == 'active')
+        .toList();
+    if (activas.isEmpty) return;
 
-    final batch = _firestore.batch();
     final now = DateTime.now().millisecondsSinceEpoch;
-    for (final d in snap.docs) {
-      batch.update(d.reference, {
+    for (final d in activas) {
+      GpsWsService.instance.mapaSet(_alertsCollection, d.id, {
         'status': 'closed',
         'closedByUid': FirebaseAuth.instance.currentUser?.uid,
         'closedByName': _currentNickname,
         'closedAtMs': now,
-      });
+      }, merge: true);
     }
-    await batch.commit();
   }
 
   String _relativeUntil(int expiresAtMs) {
@@ -3915,11 +3803,17 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       context: context,
       isScrollControlled: true,
       builder: (_) {
-        return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: _firestore.collection(_alertsCollection).doc(alert.id).snapshots(),
+        return StreamBuilder<Map<String, dynamic>>(
+          stream: GpsWsService.instance.mapaCambios
+              .where((c) => c['coleccion'] == _alertsCollection && c['id'] == alert.id)
+              .map((c) => c['data'] as Map<String, dynamic>?)
+              .where((d) => d != null)
+              .cast<Map<String, dynamic>>(),
+          initialData: _rawAlert(alert.id),
           builder: (_, snap) {
-            final live = snap.hasData && snap.data!.exists
-                ? _CitizenAlert.fromSnapshot(snap.data!)
+            final raw = snap.data ?? const <String, dynamic>{};
+            final live = raw.isNotEmpty
+                ? _CitizenAlert.fromDoc(MapaDoc(_alertsCollection, alert.id, raw))
                 : alert;
             final category = _categoryByKey(live.category);
             final risk = _riskLevelOf(live);
@@ -4759,127 +4653,9 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       }
     }
 
-    // ═══════════════════════════════════════════════════════════════
-    // MISIÓN PUERTO MEMBERS MARKERS (GTA STYLE)
-    // ═══════════════════════════════════════════════════════════════
-    final misionPuertoMarkers = <Marker>[];
-    if (_layerVisible['misionPuerto'] == true && _isMisionPuertoMember) {
-      for (final entry in _misionPuertoLocations.entries) {
-        final loc = entry.value;
-        final lat = loc['lat'] as double;
-        final lng = loc['lng'] as double;
-        final nickname = loc['nickname'] as String;
-        final nearestDist = loc['nearestControlDist'] as double?;
-        final nearestName = loc['nearestControlName'] as String?;
-        final online = loc['online'] as bool;
-        
-        // Formatear distancia
-        String distText = '';
-        Color distColor = Colors.green;
-        if (nearestDist != null) {
-          if (nearestDist < 1) {
-            distText = '${(nearestDist * 1000).toInt()}m';
-            distColor = Colors.red;
-          } else if (nearestDist < 5) {
-            distText = '${nearestDist.toStringAsFixed(1)}km';
-            distColor = Colors.orange;
-          } else {
-            distText = '${nearestDist.toStringAsFixed(0)}km';
-            distColor = Colors.green;
-          }
-        }
-        
-        misionPuertoMarkers.add(Marker(
-          point: LatLng(lat, lng),
-          width: 90,
-          height: 70,
-          child: GestureDetector(
-            onTap: () {
-              showDialog(
-                context: context,
-                builder: (_) => AlertDialog(
-                  backgroundColor: const Color(0xFF1A1A2E),
-                  title: Row(
-                    children: [
-                      Icon(Icons.person_pin, color: online ? Colors.green : Colors.grey, size: 28),
-                      const SizedBox(width: 8),
-                      Text('🎯 $nickname', 
-                        style: const TextStyle(color: Colors.cyan, fontWeight: FontWeight.bold, fontSize: 16)),
-                    ],
-                  ),
-                  content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('📍 Lat: ${lat.toStringAsFixed(5)}, Lng: ${lng.toStringAsFixed(5)}', 
-                        style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                      if (nearestDist != null) ...[
-                        const SizedBox(height: 8),
-                        Text('🚔 Control más cercano:', style: const TextStyle(color: Colors.white)),
-                        Text('   📍 $nearestName', style: const TextStyle(color: Colors.white70)),
-                        Text('   📏 Distancia: $distText', style: TextStyle(color: distColor, fontWeight: FontWeight.bold)),
-                        if (nearestDist < 5) Text('   ⏱️ ~${(nearestDist / 1.5 * 60).toInt()} min aprox', 
-                          style: const TextStyle(color: Colors.white70)),
-                      ],
-                    ],
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('OK', style: TextStyle(color: Colors.cyan)),
-                    ),
-                  ],
-                ),
-              );
-            },
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0D47A1).withValues(alpha: 0.95),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: Colors.cyan, width: 2),
-                    boxShadow: [
-                      BoxShadow(color: Colors.blue.withValues(alpha: 0.6), blurRadius: 8, spreadRadius: 2),
-                    ],
-                  ),
-                  child: Text(
-                    nickname,
-                    style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (distText.isNotEmpty)
-                  Container(
-                    margin: const EdgeInsets.only(top: 2),
-                    padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: distColor.withValues(alpha: 0.9),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                    child: Text(
-                      '🚔 $distText',
-                      style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                Icon(
-                  online ? Icons.directions_car : Icons.local_taxi,
-                  color: online ? Colors.cyan : Colors.grey,
-                  size: 24,
-                  shadows: const [Shadow(color: Colors.white, blurRadius: 4)],
-                ),
-              ],
-            ),
-          ),
-        ));
-      }
-    }
-
     // Marcadores globales de usuarios (solo admin, reemplaza GPS Vivo dentro de RED)
     final adminUsersMarkers = <Marker>[];
-    if (_isAdmin && _layerVisible['usuarios'] == true) {
+    if (_layerVisible['usuarios'] == true) {
       for (final entry in _allUsersLocations.entries) {
         final loc = entry.value;
         final lat = (loc['lat'] as num).toDouble();
@@ -4952,7 +4728,6 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       ...draftZoneMarkers,
       ...traspasoMarkers, // <── Marcadores de traspasos GPS
       ...wazeControlMarkers, // <── Controles policiales Waze (GTA style)
-      ...misionPuertoMarkers, // <── Miembros Misión Puerto con distancia a controles
       ...adminUsersMarkers,
       if (myLatLng != null)
         Marker(
@@ -5333,6 +5108,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
               ),
             ),
           ),
+        /* Botón Waze admin oculto
         if (_isAdmin)
           Positioned(
             left: 12,
@@ -5382,6 +5158,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
               ),
             ),
           ),
+        */
         if (_isAdmin)
           Positioned(
             left: 12,
@@ -5438,20 +5215,20 @@ class _MapaMundisPageState extends State<MapaMundisPage>
                       ),
                     ),
                   ),
-                  IconButton(
+                  TextButton.icon(
                     onPressed: _undoZonePoint,
-                    tooltip: 'Deshacer',
-                    icon: const Icon(Icons.undo, color: Colors.white, size: 20),
+                    icon: const Icon(Icons.undo, color: Colors.white, size: 16),
+                    label: const Text('Deshacer', style: TextStyle(color: Colors.white, fontSize: 11)),
                   ),
-                  IconButton(
+                  TextButton.icon(
                     onPressed: _saveZoneDraft,
-                    tooltip: 'Guardar',
-                    icon: const Icon(Icons.check, color: Colors.white, size: 20),
+                    icon: const Icon(Icons.check, color: Colors.white, size: 16),
+                    label: const Text('Guardar', style: TextStyle(color: Colors.white, fontSize: 11)),
                   ),
-                  IconButton(
+                  TextButton.icon(
                     onPressed: () => _clearZoneDraft(exitMode: true),
-                    tooltip: 'Cancelar',
-                    icon: const Icon(Icons.close, color: Colors.white, size: 20),
+                    icon: const Icon(Icons.close, color: Colors.white, size: 16),
+                    label: const Text('Cancelar', style: TextStyle(color: Colors.white, fontSize: 11)),
                   ),
                 ],
               ),
@@ -5713,13 +5490,8 @@ class _CitizenAlert {
     required this.evidenceItems,
   });
 
-  factory _CitizenAlert.fromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+  factory _CitizenAlert.fromDoc(MapaDoc doc) {
     final d = doc.data();
-    return _CitizenAlert._fromMap(doc.id, d);
-  }
-
-  factory _CitizenAlert.fromSnapshot(DocumentSnapshot<Map<String, dynamic>> doc) {
-    final d = doc.data() ?? const <String, dynamic>{};
     return _CitizenAlert._fromMap(doc.id, d);
   }
 
@@ -5822,7 +5594,7 @@ class _GeoZone {
     return const Color(0xFFD32F2F);
   }
 
-  factory _GeoZone.fromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+  factory _GeoZone.fromDoc(MapaDoc doc) {
     final d = doc.data();
     final rawPoints = (d['points'] as List<dynamic>? ?? const []);
     final points = rawPoints
@@ -5859,7 +5631,7 @@ class _SafePlace {
 
   const _SafePlace({required this.id, required this.name, required this.lat, required this.lng, this.radiusMeters});
 
-  factory _SafePlace.fromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+  factory _SafePlace.fromDoc(MapaDoc doc) {
     final d = doc.data();
     final loc = d['location'] as Map<String, dynamic>? ?? <String, dynamic>{};
     return _SafePlace(
