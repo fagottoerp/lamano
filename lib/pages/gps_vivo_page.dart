@@ -68,7 +68,7 @@ class _GpsVivoPageState extends State<GpsVivoPage> {
       final data = doc.data() ?? <String, dynamic>{};
       final rolId = (data['rol_id'] ?? '').toString();
       final role = (data['aboutMe'] ?? '').toString().toLowerCase();
-      return rolId == '1' || role.contains('admin') || uid == AppConstants.adminFirebaseUid;
+      return rolId == '1' || rolId == '2' || role.contains('admin') || uid == AppConstants.adminFirebaseUid;
     } catch (_) {
       return false;
     }

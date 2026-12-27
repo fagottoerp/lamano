@@ -241,7 +241,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
                   _buildFilterChip('🚔', 'Controles Waze', 'wazeControls'),
                   _buildFilterChip('🏦', 'BancoEstado', 'bancoestado'),
                   _buildFilterChip('💳', 'Cajas Vecinas', 'cajavecina'),
-                  _buildFilterChip('👥', 'Usuarios', 'usuarios'),
+                  if (_isAdmin) _buildFilterChip('👥', 'Usuarios', 'usuarios'),
                 ],
               ),
               const SizedBox(height: 16),
@@ -365,7 +365,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
       _listenGeoZones();
       _listenSafePlaces();
       _listenWazePoliceControls();
-      _listenAllUsersLocationsForAdmin();
+      if (_isAdmin) _listenAllUsersLocationsForAdmin();
       _startPositionTracking();
       _startAutoShareForTraspasos(); // <── Auto-compartir GPS para traspasos
     } catch (_) {
@@ -387,7 +387,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
 
     _currentNickname = nickname;
     _currentUserId = lamanoUserId.isNotEmpty ? lamanoUserId : uid;
-    _isAdmin = rolId == '1' || role.contains('admin') || uid == AppConstants.adminFirebaseUid;
+    _isAdmin = rolId == '1' || rolId == '2' || role.contains('admin') || uid == AppConstants.adminFirebaseUid;
   }
 
   Future<List<_AlertCategory>> _loadPriorityCategories() async {
@@ -4655,7 +4655,7 @@ class _MapaMundisPageState extends State<MapaMundisPage>
 
     // Marcadores globales de usuarios (solo admin, reemplaza GPS Vivo dentro de RED)
     final adminUsersMarkers = <Marker>[];
-    if (_layerVisible['usuarios'] == true) {
+    if (_isAdmin && _layerVisible['usuarios'] == true) {
       for (final entry in _allUsersLocations.entries) {
         final loc = entry.value;
         final lat = (loc['lat'] as num).toDouble();

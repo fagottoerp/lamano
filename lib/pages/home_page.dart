@@ -61,10 +61,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // clave: senderId, valor: {name, messages: List<String>, notifId: int}
   final Map<String, Map<String, dynamic>> _pendingNotifs = {};
   static const String _notifGroupKey = 'com.lamano.chat.MSG_GROUP';
-  // Pestaña "Red" (mapa) oculta para reducir consumo. Poner true para reactivar.
-  static const bool _mostrarRed = true;
+  // Pestaña "Red" (mapa): solo visible para administradores.
+  bool get _mostrarRed => _isAdmin;
   int get _homeTabIndex => _mostrarRed ? 1 : 0;
-  int _selectedTab = _mostrarRed ? 1 : 0;
+  int _selectedTab = 0;
   int _orderBadge = 0;
   bool _isMotoboy = false;
   bool _isCaminador = false;
@@ -116,12 +116,13 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _isMotoboy = roleLower.contains('motoboy') ||
         roleLower.contains('caminador') ||
         roleLower == 'operador_delivery';
-    _isAdmin = rolId == '1' ||
+    _isAdmin = rolId == '1' || rolId == '2' ||
       roleLower.contains('admin') ||
       _currentUserId == AppConstants.adminFirebaseUid;
     _canSeeTempChats = rolId == '1' || rolId == '5' || rolId == '6' || rolId == '9';
     _canSeeCaminadorMenu = _isCaminador;
     _isShiftUser = lamanoUserId == '106';
+    _selectedTab = _mostrarRed ? 1 : 0;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;

@@ -159,6 +159,7 @@ class GpsWsService {
     next[uid] = {
       'user_id': uid,
       'name': data['name'] ?? 'Usuario',
+      'fb_uid': data['fb_uid'] ?? '',
       'lat': (data['lat'] as num).toDouble(),
       'lng': (data['lng'] as num).toDouble(),
       'ts': data['ts'] ?? DateTime.now().millisecondsSinceEpoch,
