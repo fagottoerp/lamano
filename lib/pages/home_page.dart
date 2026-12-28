@@ -35,6 +35,7 @@ import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'shift_open_close_page.dart';
 import 'incoming_call_screen.dart';
+import 'lista_ordenes_app_page.dart';
 import 'agora_call_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -194,6 +195,59 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
         return;
       }
+      // Orden nueva: suma +1 si es del usuario y muestra aviso
+      if (message.data['type'] == 'new_order') {
+        final myId = _authProvider.prefs.getString(FirestoreConstants.lamanoUserId) ?? '';
+        if (myId.isEmpty || message.data['assign_id'] != myId) return;
+        ordenesNuevasCount.value++;
+        final orderId = message.data['order_id'] ?? '';
+        _flutterLocalNotificationsPlugin.show(
+          id: orderId.hashCode.abs() % 100000 + 800000,
+          title: message.notification?.title ?? '🆕 Nueva orden',
+          body: message.notification?.body ?? 'La orden #$orderId fue creada',
+          notificationDetails: NotificationDetails(
+            android: AndroidNotificationDetails(
+              _androidChannel.id,
+              _androidChannel.name,
+              channelDescription: _androidChannel.description,
+              importance: Importance.max,
+              priority: Priority.high,
+              playSound: true,
+              enableVibration: true,
+            ),
+            iOS: const DarwinNotificationDetails(presentAlert: true, presentSound: true),
+          ),
+          payload: 'new_order',
+        );
+        return;
+      }
+      // Aviso de orden Libre: se muestra con payload para que el toque abra la lista
+      if (message.data['type'] == 'libre_order') {
+        // Solo el primer aviso de una orden Libre suma +1 (los recordatorios no)
+        if (message.data['aviso'] == '0') ordenesNuevasCount.value++;
+        final title = message.notification?.title ?? '🟢 Orden Libre';
+        final body = message.notification?.body ?? message.data['body'] ?? '';
+        final orderId = message.data['order_id'] ?? '';
+        _flutterLocalNotificationsPlugin.show(
+          id: orderId.hashCode.abs() % 100000 + 900000,
+          title: title,
+          body: body,
+          notificationDetails: NotificationDetails(
+            android: AndroidNotificationDetails(
+              _androidChannel.id,
+              _androidChannel.name,
+              channelDescription: _androidChannel.description,
+              importance: Importance.max,
+              priority: Priority.high,
+              playSound: true,
+              enableVibration: true,
+            ),
+            iOS: const DarwinNotificationDetails(presentAlert: true, presentSound: true),
+          ),
+          payload: 'libre_order',
+        );
+        return;
+      }
       final sentAtRaw = message.data['sentAtMs'];
       final dispatchedAtRaw = message.data['dispatchedAtMs'];
       final sentAtMs = int.tryParse(sentAtRaw?.toString() ?? '');
@@ -247,6 +301,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
       print('[PUSH] FCM token OK len=${token.length}');
       await _updatePushToken(token);
+      // Alertas generales (ej. órdenes Libres): una sola publicación para todos los suscritos.
+      await _firebaseMessaging.subscribeToTopic('libre_orders');
+      await _firebaseMessaging.subscribeToTopic('ordenes_nuevas');
     } catch (_) {}
   }
 
@@ -308,6 +365,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ));
             }
           }
+        } else if (payload == 'libre_order') {
+          _openListaOrdenesLibres();
+        } else if (payload == 'new_order') {
+          _openListaOrdenes();
         } else if (payload.isNotEmpty) {
           _navigateToChatFromPayload(payload);
         }
@@ -340,6 +401,14 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     // Handle notification tap when app was in background (notification tray)
     FirebaseMessaging.onMessageOpenedApp.listen((message) {
+      if (message.data['type'] == 'new_order') {
+        _openListaOrdenes();
+        return;
+      }
+      if (message.data['type'] == 'libre_order') {
+        _openListaOrdenesLibres();
+        return;
+      }
       if (message.data['type'] == 'incoming_call') {
         final roomName    = message.data['room_name']    ?? '';
         final callerName  = message.data['caller_name']  ?? 'Alguien';
@@ -373,6 +442,14 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // Use addPostFrameCallback so Navigator is ready when we push.
     FirebaseMessaging.instance.getInitialMessage().then((message) {
       if (message == null) return;
+      if (message.data['type'] == 'new_order') {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _openListaOrdenes());
+        return;
+      }
+      if (message.data['type'] == 'libre_order') {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _openListaOrdenesLibres());
+        return;
+      }
       if (message.data['type'] == 'incoming_call') {
         final roomName    = message.data['room_name']    ?? '';
         final callerName  = message.data['caller_name']  ?? 'Alguien';
@@ -398,6 +475,15 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
     });
 
+  }
+
+  void _openListaOrdenesLibres() => _openListaOrdenes(tab: 'libres');
+
+  void _openListaOrdenes({String tab = 'activas'}) {
+    if (!mounted) return;
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ListaOrdenesAppPage(initialTab: tab),
+    ));
   }
 
   void _navigateToChatFromPayload(String payload) {
@@ -927,16 +1013,44 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
+        flexibleSpace: appBarTitles[_selectedTab] == 'Inicio'
+            ? Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFFD3F0E1), Color(0xFFEEF9F3)],
+                  ),
+                ),
+              )
+            : null,
         title: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               appBarTitles[_selectedTab],
-              style: const TextStyle(color: ColorConstants.textPrimary, fontWeight: FontWeight.w700),
+              style: const TextStyle(color: ColorConstants.textPrimary, fontWeight: FontWeight.w800, fontSize: 22),
             ),
+            if (appBarTitles[_selectedTab] == 'Inicio')
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: const BoxDecoration(color: Color(0xFF25D366), shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 5),
+                  const Text(
+                    'Conectados siempre',
+                    style: TextStyle(color: ColorConstants.primaryColor, fontSize: 12, fontWeight: FontWeight.w500),
+                  ),
+                ],
+              ),
           ],
         ),
-        centerTitle: true,
+        centerTitle: false,
         actions: [
           if (_isShiftUser && _shiftLocked)
             const Padding(
@@ -968,40 +1082,26 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 MaterialPageRoute(builder: (_) => const ActividadUsuariosPage()),
               ),
             ),
-          if (_isAdmin)
-            _buildTopAction(
-              icon: Icons.group_add_outlined,
-              tooltip: 'Administrar grupos',
-              label: 'Crear grupo',
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const AdminGroupManagePage()),
+          if (appBarTitles[_selectedTab] == 'Inicio')
+            IconButton(
+              tooltip: 'Actualizaciones',
+              onPressed: () => AppUpdater.showVersionSheet(context),
+              icon: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const Icon(Icons.notifications_none_rounded, color: ColorConstants.textPrimary, size: 26),
+                  Positioned(
+                    top: 1,
+                    right: 1,
+                    child: Container(
+                      width: 9,
+                      height: 9,
+                      decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+                    ),
+                  ),
+                ],
               ),
             ),
-          _buildTopAction(
-            icon: Icons.swap_horiz_rounded,
-            tooltip: 'Traspasos',
-            label: 'Traspaso',
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const TraspasosActivosPage()),
-            ),
-          ),
-          _buildTopAction(
-            icon: Icons.account_circle_outlined,
-            tooltip: 'Mi Perfil',
-            label: 'Mi Perfil',
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const PerfilDashboardPage()),
-            ),
-          ),
-          _buildTopAction(
-            icon: Icons.system_update_alt_rounded,
-            tooltip: 'Actualizaciones',
-            label: 'Actualizaciones',
-            onTap: () => AppUpdater.showVersionSheet(context),
-          ),
           _buildPopupMenu(),
         ],
       ),
@@ -1020,12 +1120,18 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _buildBottomNav() {
-    final items = [
+    final rawItems = [
       if (_mostrarRed) {'key': 'mapa_mundis', 'icon': Icons.public_outlined, 'active': Icons.public, 'label': 'Red'},
       {'key': 'home', 'icon': Icons.home_outlined, 'active': Icons.home, 'label': 'Inicio'},
       if (_canSeeTempChats) {'key': 'temp', 'icon': Icons.forum_outlined, 'active': Icons.forum, 'label': 'Chat Temp.'},
       if (_canSeeCaminadorMenu) {'key': 'caminador', 'icon': Icons.directions_walk_outlined, 'active': Icons.directions_walk, 'label': 'Caminador'},
       if (_isMotoboy) {'key': 'orders', 'icon': Icons.delivery_dining_outlined, 'active': Icons.delivery_dining, 'label': 'Mis Órdenes'},
+    ];
+    // Inicio se muestra primero en la barra; cada pestaña conserva su índice real en el IndexedStack.
+    final order = [
+      rawItems.indexWhere((m) => m['key'] == 'home'),
+      for (var i = 0; i < rawItems.length; i++)
+        if (rawItems[i]['key'] != 'home') i,
     ];
 
     return StreamBuilder<QuerySnapshot>(
@@ -1064,8 +1170,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: SizedBox(
                   height: 60,
                   child: Row(
-                    children: List.generate(items.length, (i) {
-                      final item = items[i];
+                    children: List.generate(order.length, (pos) {
+                      final i = order[pos];
+                      final item = rawItems[i];
                       final isActive = _selectedTab == i;
                       int badgeCount = 0;
                       if (item['key'] == 'orders') badgeCount = _orderBadge;
@@ -1094,11 +1201,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 // Active indicator dot
                                 AnimatedContainer(
                                   duration: const Duration(milliseconds: 200),
-                                  width: isActive ? 20 : 0,
+                                  width: isActive ? 24 : 0,
                                   height: 3,
                                   margin: const EdgeInsets.only(bottom: 4),
                                   decoration: BoxDecoration(
-                                    color: ColorConstants.themeColor,
+                                    color: const Color(0xFF1FA45B),
                                     borderRadius: BorderRadius.circular(2),
                                   ),
                                 ),
@@ -1110,7 +1217,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           ? item['active'] as IconData
                                           : item['icon'] as IconData,
                                       color: isActive
-                                          ? ColorConstants.themeColor
+                                          ? const Color(0xFF1FA45B)
                                           : ColorConstants.greyColor,
                                       size: 22,
                                     ),
@@ -1140,7 +1247,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
-                                    color: isActive ? ColorConstants.themeColor : ColorConstants.greyColor,
+                                    color: isActive ? const Color(0xFF1FA45B) : ColorConstants.greyColor,
                                   ),
                                 ),
                               ],
@@ -1361,10 +1468,118 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   ///  HOME BODY — Noticias + Grupos
   /// -------------------------------------------------------
   Widget _buildHomeBody() {
-    // Chats y grupos unificados (orden de última actividad), estilo WhatsApp.
+    // Accesos rápidos en tarjetas + chats y grupos unificados (orden de última actividad).
     return Container(
       color: Colors.white,
-      child: const SafeArea(child: UnifiedChatsList()),
+      child: SafeArea(
+        child: Column(
+          children: [
+            // Degradado verde suave que se desvanece a blanco antes de las conversaciones.
+            Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xFFEEF9F3), Colors.white],
+                ),
+              ),
+              child: _buildQuickActions(),
+            ),
+            const Expanded(child: UnifiedChatsList()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickActions() {
+    Widget tile({
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+      bool badge = false,
+    }) {
+      final card = Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE3EEE8)),
+              boxShadow: const [BoxShadow(color: Color(0x0F000000), blurRadius: 10, offset: Offset(0, 3))],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: const Color(0xFF1FA45B), size: 26),
+                const SizedBox(height: 8),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: ColorConstants.textPrimary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          child: badge ? conContadorOrdenes(card) : card,
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      child: Row(
+        children: [
+          if (_isAdmin)
+            tile(
+              icon: Icons.groups_rounded,
+              label: 'Crear grupo',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AdminGroupManagePage()),
+              ),
+            ),
+          tile(
+            icon: Icons.swap_horiz_rounded,
+            label: 'Traspaso',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TraspasosActivosPage()),
+            ),
+          ),
+          tile(
+            icon: Icons.receipt_long_rounded,
+            label: 'Lista de Órdenes',
+            badge: true,
+            onTap: _openListaOrdenes,
+          ),
+          tile(
+            icon: Icons.person_rounded,
+            label: 'Mi Perfil',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const PerfilDashboardPage()),
+            ),
+          ),
+          tile(
+            icon: Icons.task_alt_rounded,
+            label: 'Actualizaciones',
+            onTap: () => AppUpdater.showVersionSheet(context),
+          ),
+        ],
+      ),
     );
   }
 

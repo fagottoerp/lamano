@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/firestore_constants.dart';
 import 'mi_perfil_page.dart';
 import 'motoboy_orders_page.dart';
+import 'lista_ordenes_app_page.dart';
 import 'traspasos_activos_page.dart';
 
 const _panelApi = 'http://93.127.135.73/lamano/api_panel_usuario.php';
@@ -246,6 +247,13 @@ class _PerfilDashboardPageState extends State<PerfilDashboardPage> {
                             colors: const [Color(0xFFD97706), Color(0xFFB45309)],
                             onTap: () => _open(_InventoryPage(items: _list('inventario'))),
                           ),
+                          conContadorOrdenes(_ModuleCard(
+                            title: 'Lista de Órdenes',
+                            subtitle: 'Activas, libres y terminadas',
+                            icon: Icons.receipt_long_rounded,
+                            colors: const [Color(0xFF2563EB), Color(0xFF1D4ED8)],
+                            onTap: () => _open(const ListaOrdenesAppPage()),
+                          )),
                           _ModuleCard(
                             title: 'Finanzas',
                             subtitle: 'Movimientos y solicitudes',

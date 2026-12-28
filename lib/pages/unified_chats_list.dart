@@ -362,17 +362,15 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
     }
   }
 
-  static const _bgSoft = Color(0xFFF0F2F5);
-  static const _chipOn = Color(0xFFD9FDD3);
-  static const _chipOnText = Color(0xFF15603E);
   static const _avatarBg = Color(0xFFDFE5E7);
 
-  Widget _chip(String label, _ChatFilter value) {
+  Widget _chip(String label, IconData icon, _ChatFilter value) {
     final selected = _filter == value;
+    final fg = selected ? Colors.white : const Color(0xFF1FA45B);
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: Material(
-        color: selected ? _chipOn : Colors.white,
+        color: selected ? const Color(0xFF1FA45B) : Colors.white,
         shape: StadiumBorder(
           side: BorderSide(
             color: selected ? Colors.transparent : const Color(0xFFD1D7DB),
@@ -382,14 +380,21 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
           customBorder: const StadiumBorder(),
           onTap: () => setState(() => _filter = value),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: selected ? _chipOnText : ColorConstants.textSecondary,
-              ),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: fg),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: selected ? Colors.white : ColorConstants.textSecondary,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -409,15 +414,15 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
                 fontSize: 20));
     if (url.isNotEmpty) {
       return CircleAvatar(
-        radius: 28,
+        radius: 26,
         backgroundColor: _avatarBg,
         backgroundImage: NetworkImage(url),
         onBackgroundImageError: (_, __) {},
       );
     }
     return CircleAvatar(
-      radius: 28,
-      backgroundColor: const Color(0xFF8696A0),
+      radius: 26,
+      backgroundColor: e.isGroup ? const Color(0xFF1FA45B) : const Color(0xFF8696A0),
       child: fallback,
     );
   }
@@ -430,7 +435,7 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
     return InkWell(
       onTap: () => _open(e),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
         child: Row(
           children: [
             _avatar(e),
@@ -447,8 +452,8 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w600,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
                             color: ColorConstants.textPrimary,
                           ),
                         ),
@@ -459,7 +464,7 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
                         style: TextStyle(
                           fontSize: 12,
                           color: hasUnread
-                              ? ColorConstants.themeColor
+                              ? const Color(0xFF1FA45B)
                               : ColorConstants.textSecondary,
                           fontWeight:
                               hasUnread ? FontWeight.w600 : FontWeight.w400,
@@ -488,12 +493,12 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
                       if (hasUnread) ...[
                         const SizedBox(width: 8),
                         Container(
-                          constraints: const BoxConstraints(minWidth: 21),
-                          height: 21,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          constraints: const BoxConstraints(minWidth: 22),
+                          height: 22,
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
                           alignment: Alignment.center,
                           decoration: const BoxDecoration(
-                            color: ColorConstants.themeColor,
+                            color: Color(0xFF1FA45B),
                             borderRadius: BorderRadius.all(Radius.circular(11)),
                           ),
                           child: Text(
@@ -537,16 +542,16 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                       child: Container(
-                        height: 42,
+                        height: 44,
                         decoration: BoxDecoration(
-                          color: _bgSoft,
-                          borderRadius: BorderRadius.circular(21),
+                          color: const Color(0xFFF1F5F3),
+                          borderRadius: BorderRadius.circular(22),
                         ),
                         child: TextField(
                           onChanged: (v) => setState(() => _query = v),
                           style: const TextStyle(fontSize: 15),
                           decoration: const InputDecoration(
-                            hintText: 'Buscar',
+                            hintText: 'Buscar chats, grupos o personas...',
                             hintStyle:
                                 TextStyle(color: ColorConstants.textSecondary),
                             prefixIcon: Icon(Icons.search,
@@ -563,10 +568,10 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
                       child: Row(
                         children: [
-                          _chip('Todos', _ChatFilter.todos),
-                          _chip('Chats', _ChatFilter.chats),
-                          _chip('Grupos', _ChatFilter.grupos),
-                          _chip('Traspasos', _ChatFilter.traspasos),
+                          _chip('Todos', Icons.apps_rounded, _ChatFilter.todos),
+                          _chip('Chats', Icons.chat_bubble_outline_rounded, _ChatFilter.chats),
+                          _chip('Grupos', Icons.groups_rounded, _ChatFilter.grupos),
+                          _chip('Traspasos', Icons.swap_horiz_rounded, _ChatFilter.traspasos),
                         ],
                       ),
                     ),
@@ -619,13 +624,13 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
               width: 56,
               height: 56,
               child: FloatingActionButton(
-                elevation: 2,
-                backgroundColor: ColorConstants.themeColor,
+                elevation: 3,
+                backgroundColor: const Color(0xFF1FA45B),
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16)),
+                    borderRadius: BorderRadius.circular(18)),
                 onPressed: _openContacts,
-                child: const Icon(Icons.add_comment_outlined,
-                    color: Colors.white, size: 26),
+                child: const Icon(Icons.chat_bubble_rounded,
+                    color: Colors.white, size: 24),
               ),
             ),
           ),
