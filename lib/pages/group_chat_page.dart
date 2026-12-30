@@ -19,9 +19,9 @@ import 'package:flutter_chat_demo/utils/utilities.dart';
 import 'package:flutter_chat_demo/widgets/widgets.dart';
 import 'package:flutter_chat_demo/widgets/rainbow_text.dart';
 import 'package:flutter_chat_demo/widgets/location_map_bubble.dart';
-import 'package:flutter_chat_demo/widgets/sticker_picker.dart';
+import 'package:flutter_chat_demo/widgets/chat_media_panel.dart';
 import 'package:flutter_chat_demo/widgets/group_radio_widget.dart';
-import 'package:flutter_chat_demo/widgets/whatsapp_emoji_picker.dart';
+
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
@@ -68,8 +68,8 @@ class _GroupChatPageState extends State<GroupChatPage> {
   // Typing indicators
   Map<String, bool> _typingUsers = {};
   StreamSubscription? _groupTypingSub;
-  Timer? _typingTimer;
   bool _isCurrentlyMarkedTyping = false;
+  DateTime _lastTypingWrite = DateTime.fromMillisecondsSinceEpoch(0);
 
   // Mute
   int _mutedUntil = 0;
@@ -364,23 +364,23 @@ class _GroupChatPageState extends State<GroupChatPage> {
   // "escribiendo...". Ahora solo escribimos `isTyping:true` UNA VEZ al
   // empezar a escribir; mientras sigue tecleando solo se reinicia el timer
   // local de apagado, sin volver a tocar Firestore hasta los 5s de inactividad.
+  // Escribe `isTyping:true` como máximo cada 8 s mientras se teclea (el
+  // receptor descarta lo que tenga más de 10 s). No se escribe `false` al
+  // dejar de teclear: expira solo. Sí al borrar el texto, enviar o salir.
   void _onTypingChanged(String val) {
-    final isTyping = val.isNotEmpty;
     _handleMentionInput(val);
-    _typingTimer?.cancel();
-
-    if (isTyping) {
-      if (!_isCurrentlyMarkedTyping) {
-        _isCurrentlyMarkedTyping = true;
-        _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, true);
-      }
-      _typingTimer = Timer(const Duration(seconds: 5), () {
+    if (val.isEmpty) {
+      if (_isCurrentlyMarkedTyping) {
         _isCurrentlyMarkedTyping = false;
         _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, false);
-      });
-    } else if (_isCurrentlyMarkedTyping) {
-      _isCurrentlyMarkedTyping = false;
-      _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, false);
+      }
+      return;
+    }
+    final now = DateTime.now();
+    if (!_isCurrentlyMarkedTyping || now.difference(_lastTypingWrite) > const Duration(seconds: 8)) {
+      _isCurrentlyMarkedTyping = true;
+      _lastTypingWrite = now;
+      _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, true);
     }
   }
 
@@ -500,7 +500,6 @@ class _GroupChatPageState extends State<GroupChatPage> {
     // LiveLocationService is a singleton and survives widget disposal.
     // The user must explicitly stop sharing via the UI button.
     _groupTypingSub?.cancel();
-    _typingTimer?.cancel();
     _disappearTimer?.cancel();
     _recordTimer?.cancel();
     _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, false);
@@ -732,7 +731,6 @@ class _GroupChatPageState extends State<GroupChatPage> {
     }
     _chatProvider.setTyping(widget.arguments.groupId, _currentUserId, false);
     _isCurrentlyMarkedTyping = false;
-    _typingTimer?.cancel();
     _sendGroupMessage(content, type, extras: extras.isNotEmpty ? extras : null);
     if (_listScrollController.hasClients) {
       _listScrollController.animateTo(0,
@@ -803,7 +801,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
                             ? '📹 Videollamada'
                             : type == TypeMessage.video
                                 ? '🎥 Video'
-                                : type == TypeMessage.alert
+                            : type == TypeMessage.alert
                                     ? () {
                                         try {
                                           final d = jsonDecode(content) as Map;
@@ -1680,8 +1678,9 @@ class _GroupChatPageState extends State<GroupChatPage> {
   }
 
   void _showReactionPicker(String messageId, String groupId) {
-    const emojis = ['❤️', '👍', '😂', '😮', '😢', '👏'];
+    const emojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
     bool _isOwner = false;
+    String _senderName = '';
     String _deletedBy = '';
     String _msgContent = '';
     int _msgType = TypeMessage.text;
@@ -1689,6 +1688,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
       final doc = _listMessage.firstWhere((d) => d.id == messageId);
       final data = doc.data() as Map<String, dynamic>;
       _isOwner = (data[FirestoreConstants.idFrom] as String? ?? '') == _currentUserId;
+      _senderName = data['senderName'] as String? ?? '';
       _deletedBy = data['deletedBy'] as String? ?? '';
       _msgContent = data[FirestoreConstants.content] as String? ?? '';
       _msgType = data[FirestoreConstants.type] as int? ?? TypeMessage.text;
@@ -1715,6 +1715,31 @@ class _GroupChatPageState extends State<GroupChatPage> {
               ),
             ),
             const Divider(height: 1),
+            if (_deletedBy.isEmpty)
+              ListTile(
+                leading: const Icon(Icons.reply, color: ColorConstants.primaryColor),
+                title: const Text('Responder', style: TextStyle(fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(context);
+                  final isMeMsg = _isOwner;
+                  setState(() => _replyTo = {
+                    'content': _msgContent,
+                    'senderName': isMeMsg ? _currentNickname : _senderName,
+                    'msgId': messageId,
+                    'type': _msgType,
+                  });
+                },
+              ),
+            if (_deletedBy.isEmpty && _msgType == TypeMessage.text)
+              ListTile(
+                leading: const Icon(Icons.copy_outlined, color: ColorConstants.primaryColor),
+                title: const Text('Copiar', style: TextStyle(fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(context);
+                  Clipboard.setData(ClipboardData(text: _msgContent));
+                  Fluttertoast.showToast(msg: 'Mensaje copiado');
+                },
+              ),
             // Fijar
             ListTile(
               leading: Icon(
@@ -2269,6 +2294,23 @@ class _GroupChatPageState extends State<GroupChatPage> {
       clipBehavior: Clip.none,
       children: [
         bubble,
+        if (!_selectionMode && !isDeleted)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: GestureDetector(
+              onTap: () => _showReactionPicker(document.id, widget.arguments.groupId),
+              child: Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 3)],
+                ),
+                child: const Icon(Icons.keyboard_arrow_down, size: 16, color: Colors.black54),
+              ),
+            ),
+          ),
         if (isSelected)
           Positioned(
             top: -6,
@@ -3115,7 +3157,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
           // Quick alert panel
           if (_showAlertPanel) _buildQuickAlertPanel(),
           if (_showEmojiPicker)
-            WhatsAppEmojiPicker(
+            ChatMediaPanel(
               onEmojiSelected: (emoji) {
                 final currentText = _chatInputController.text;
                 final selection = _chatInputController.selection;
@@ -3131,11 +3173,8 @@ class _GroupChatPageState extends State<GroupChatPage> {
                   ),
                 );
               },
-            ),
-          if (_showStickerPanel)
-            StickerPicker(
               onStickerSelected: (stickerUrl) {
-                setState(() => _showStickerPanel = false);
+                setState(() => _showEmojiPicker = false);
                 _onSendMessage(stickerUrl, TypeMessage.image);
               },
             ),
@@ -3154,31 +3193,31 @@ class _GroupChatPageState extends State<GroupChatPage> {
                 childAspectRatio: 1.12,
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
-                  _buildAttachOption(Icons.insert_drive_file_outlined, 'Documento', () {
+                  _buildAttachOption(Icons.insert_drive_file, 'Documento', const Color(0xFF5B5BD6), () {
                     setState(() => _showAttachPanel = false);
                     _pickAndSendDocument();
                   }),
-                  _buildAttachOption(Icons.camera_alt_outlined, 'Cámara', () {
+                  _buildAttachOption(Icons.camera_alt, 'Cámara', const Color(0xFFE94B6B), () {
                     setState(() => _showAttachPanel = false);
                     _pickImage(source: ImageSource.camera).then((ok) { if (ok) _uploadFile(); });
                   }),
-                  _buildAttachOption(Icons.videocam_outlined, 'Video', () {
-                    setState(() => _showAttachPanel = false);
-                    _pickAndSendVideo();
-                  }),
-                  _buildAttachOption(Icons.photo_outlined, 'Galería', () {
+                  _buildAttachOption(Icons.photo, 'Fotos y videos', const Color(0xFF8E4FD6), () {
                     setState(() => _showAttachPanel = false);
                     _pickAndSendMultipleImages();
                   }),
-                  _buildAttachOption(Icons.headphones_outlined, 'Audio', () {
+                  _buildAttachOption(Icons.videocam, 'Video', const Color(0xFFD64FA8), () {
+                    setState(() => _showAttachPanel = false);
+                    _pickAndSendVideo();
+                  }),
+                  _buildAttachOption(Icons.headphones, 'Audio', const Color(0xFFF0852B), () {
                     setState(() => _showAttachPanel = false);
                     _startRecording();
                   }),
-                  _buildAttachOption(Icons.location_on_outlined, 'Ubicación', () {
+                  _buildAttachOption(Icons.location_on, 'Ubicación', const Color(0xFF1FAD5B), () {
                     setState(() => _showAttachPanel = false);
                     _shareLocation();
                   }),
-                  _buildAttachOption(Icons.warning_amber_rounded, 'Alerta', () {
+                  _buildAttachOption(Icons.warning_amber_rounded, 'Alerta', const Color(0xFFE0A100), () {
                     _focusNode.unfocus();
                     setState(() {
                       _showAttachPanel = false;
@@ -3317,7 +3356,7 @@ class _GroupChatPageState extends State<GroupChatPage> {
     );
   }
 
-  Widget _buildAttachOption(IconData icon, String label, VoidCallback onTap) {
+  Widget _buildAttachOption(IconData icon, String label, Color color, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
@@ -3327,11 +3366,8 @@ class _GroupChatPageState extends State<GroupChatPage> {
           Container(
             width: 56,
             height: 56,
-            decoration: const BoxDecoration(
-              color: Color(0xFFE6F8F1),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: Color(0xFF20C788), size: 24),
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            child: Icon(icon, color: Colors.white, size: 26),
           ),
           const SizedBox(height: 7),
           Text(label, style: const TextStyle(fontSize: 12, color: ColorConstants.textPrimary)),

@@ -7,7 +7,8 @@ import '../constants/color_constants.dart';
 
 class StickerPicker extends StatefulWidget {
   final void Function(String sticker) onStickerSelected;
-  const StickerPicker({Key? key, required this.onStickerSelected}) : super(key: key);
+  final double height;
+  const StickerPicker({Key? key, required this.onStickerSelected, this.height = 360}) : super(key: key);
 
   @override
   State<StickerPicker> createState() => _StickerPickerState();
@@ -64,7 +65,7 @@ class _StickerPickerState extends State<StickerPicker> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 360,
+      height: widget.height,
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: ColorConstants.greyColor2, width: 0.5)),

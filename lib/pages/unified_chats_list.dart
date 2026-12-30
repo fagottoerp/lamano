@@ -40,6 +40,9 @@ class _Entry {
     return id.toLowerCase().startsWith('traspaso-') ||
         name.toLowerCase().contains('traspaso');
   }
+
+  // Chat temporal de una orden (no aparece en la lista general).
+  bool get isOrden => groupChatId.startsWith('order-');
 }
 
 /// Franja de estados estilo WhatsApp: círculos horizontales con el último estado
@@ -281,12 +284,14 @@ class _UnifiedChatsListState extends State<UnifiedChatsList> {
 
     final q = _query.trim().toLowerCase();
     final filtered = entries.where((e) {
+      // Los chats de orden no van en ninguna lista: solo se abren desde el botón Chat Temporal.
+      if (e.isOrden) return false;
       if (q.isNotEmpty && !e.name.toLowerCase().contains(q)) return false;
       switch (_filter) {
         case _ChatFilter.todos:
-          return true;
+          return !e.isTraspaso;
         case _ChatFilter.chats:
-          return !e.isGroup;
+          return !e.isGroup && !e.isTraspaso;
         case _ChatFilter.grupos:
           return e.isGroup && !e.isTraspaso;
         case _ChatFilter.traspasos:

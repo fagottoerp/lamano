@@ -18,6 +18,7 @@ class _RecentChatsPageState extends State<RecentChatsPage> {
   late final _authProvider = context.read<AuthProvider>();
   late final _chatProvider = context.read<ChatProvider>();
   late final String _currentUserId;
+  Stream<QuerySnapshot>? _chatsStream;
   bool _showArchived = false;
 
   @override
@@ -87,8 +88,9 @@ class _RecentChatsPageState extends State<RecentChatsPage> {
     if (_currentUserId.isEmpty) {
       return const Center(child: Text('Sin sesión'));
     }
+    _chatsStream ??= _chatProvider.getRecentChats(_currentUserId);
     final content = StreamBuilder<QuerySnapshot>(
-        stream: _chatProvider.getRecentChats(_currentUserId),
+        stream: _chatsStream,
         builder: (_, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator(color: ColorConstants.themeColor));

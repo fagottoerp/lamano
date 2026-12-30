@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_chat_demo/constants/constants.dart';
 import 'package:flutter_chat_demo/models/models.dart';
+import 'package:flutter_chat_demo/utils/polling_stream.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 
@@ -53,14 +54,18 @@ class ChatProvider {
         .snapshots();
   }
 
+  /// Lista de chats del usuario. Va por consulta periódica (no listener en
+  /// vivo): cada cambio en cualquier chat re-leía toda la lista en cada celular.
   Stream<QuerySnapshot> getRecentChats(String userId) {
-    return firebaseFirestore
-        .collection('user_conversations')
-        .doc(userId)
-        .collection('chats')
-        .orderBy('lastTimestamp', descending: true)
-      .limit(200)
-        .snapshots();
+    return pollQuery(
+      firebaseFirestore
+          .collection('user_conversations')
+          .doc(userId)
+          .collection('chats')
+          .orderBy('lastTimestamp', descending: true)
+          .limit(200),
+      const Duration(seconds: 20),
+    );
   }
 
   Future<void> sendMessage(String content, int type, String groupChatId,
@@ -102,7 +107,7 @@ class ChatProvider {
     // Keep last-message metadata for recent chats list
     final preview = type == 0
         ? (content.length > 40 ? '${content.substring(0, 40)}...' : content)
-        : type == 1 ? '📷 Foto' : type == 3 ? '📍 Ubicación' : type == 4 ? '📍 Ubicación en vivo' : type == 5 ? '🎤 Audio' : '💬 Mensaje';
+        : type == 1 ? '📷 Foto'         : type == 3 ? '📍 Ubicación' : type == 4 ? '📍 Ubicación en vivo' : type == 5 ? '🎤 Audio' : '💬 Mensaje';
     final ts = DateTime.now().millisecondsSinceEpoch;
     // Write for both participants so both can see the conversation
     final writes = <Future<void>>[];

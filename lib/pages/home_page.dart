@@ -11,6 +11,7 @@ import 'package:flutter_chat_demo/constants/constants.dart';
 import 'package:flutter_chat_demo/models/models.dart';
 import 'package:flutter_chat_demo/providers/providers.dart';
 import 'package:flutter_chat_demo/utils/app_updater.dart';
+import 'package:flutter_chat_demo/utils/polling_stream.dart';
 import 'package:flutter_chat_demo/utils/location_tracker.dart';
 
 import 'package:flutter_chat_demo/utils/panic_alert_service.dart';
@@ -80,6 +81,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final _authProvider = context.read<AuthProvider>();
   late final _homeProvider = context.read<HomeProvider>();
   late final String _currentUserId;
+  Stream<QuerySnapshot>? _badgeStream;
 
   final _btnClearController = StreamController<bool>();
   StreamSubscription<String>? _tokenRefreshSubscription;
@@ -120,7 +122,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _isAdmin = rolId == '1' || rolId == '2' ||
       roleLower.contains('admin') ||
       _currentUserId == AppConstants.adminFirebaseUid;
-    _canSeeTempChats = rolId == '1' || rolId == '5' || rolId == '6' || rolId == '9';
+    _canSeeTempChats = rolId == '1' || rolId == '2' || rolId == '5' || rolId == '6' || rolId == '9';
     _canSeeCaminadorMenu = _isCaminador;
     _isShiftUser = lamanoUserId == '106';
     _selectedTab = _mostrarRed ? 1 : 0;
@@ -1134,12 +1136,19 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (rawItems[i]['key'] != 'home') i,
     ];
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
+    // Badges por consulta periódica (no listener). Solo se piden los chats con
+    // mensajes sin leer: el resto no aporta al conteo. Se cachea el stream para
+    // que un rebuild no reinicie el polling.
+    _badgeStream ??= pollQuery(
+      FirebaseFirestore.instance
           .collection('user_conversations')
           .doc(_currentUserId)
           .collection('chats')
-          .snapshots(),
+          .where('unreadCount', isGreaterThan: 0),
+      const Duration(seconds: 20),
+    );
+    return StreamBuilder<QuerySnapshot>(
+      stream: _badgeStream,
       builder: (_, snap) {
         int chatsUnread = 0;
         int tempUnread = 0;
@@ -1149,11 +1158,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final unread = (data['unreadCount'] as num?)?.toInt() ?? 0;
             if (unread <= 0) continue;
             final groupChatId = (data['groupChatId'] as String? ?? '');
-            if (_canSeeTempChats && groupChatId.startsWith('order-')) {
-              tempUnread += unread;
-            } else {
-              chatsUnread += unread;
-            }
+            // Chats de orden: no cuentan en badges porque solo se abren desde el botón Chat Temporal.
+            if (groupChatId.startsWith('order-')) continue;
+            chatsUnread += unread;
           }
         }
 

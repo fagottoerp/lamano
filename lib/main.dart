@@ -253,14 +253,14 @@ class MyApp extends StatelessWidget {
             onSurface: ColorConstants.textPrimary,
           ),
           appBarTheme: const AppBarTheme(
-            backgroundColor: ColorConstants.primaryColor,
-            foregroundColor: Colors.white,
+            backgroundColor: Colors.white,
+            foregroundColor: ColorConstants.textPrimary,
             elevation: 0,
             scrolledUnderElevation: 2,
             surfaceTintColor: Colors.transparent,
             centerTitle: true,
             titleTextStyle: TextStyle(
-              color: Colors.white,
+              color: ColorConstants.textPrimary,
               fontSize: 19,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.2,

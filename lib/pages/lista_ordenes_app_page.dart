@@ -6,11 +6,14 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/firestore_constants.dart';
+import 'temp_chats_page.dart' show abrirChatDeOrden;
 
 const _ordenesAppApi = 'http://93.127.135.73/lamano/api_ordenes_app.php';
 const _tomarOrdenApi = 'http://93.127.135.73/lamano/api_tomar_orden_libre.php';
+const _liberarOrdenApi = 'http://93.127.135.73/lamano/api_liberar_orden_app.php';
 const _asignarOrdenApi = 'http://93.127.135.73/lamano/api_asignar_orden_app.php';
 const _detalleOrdenApi = 'http://93.127.135.73/lamano/api_detalle_orden_app.php';
+const _gpsOrdenApi = 'http://93.127.135.73/lamano/api_gps_orden_app.php';
 
 /// Órdenes nuevas recibidas por push desde la última vez que se abrió la lista.
 final ValueNotifier<int> ordenesNuevasCount = ValueNotifier<int>(0);
@@ -166,6 +169,36 @@ class _ListaOrdenesAppPageState extends State<ListaOrdenesAppPage> with SingleTi
     }
     if (!mounted) return;
     setState(() => _taking.remove(id));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    _load();
+  }
+
+  Future<void> _liberar(Map<String, dynamic> order) async {
+    final id = order['id'] as int;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('¿Dejar libre la orden #$id?'),
+        content: const Text('Volverá a Libres y otro usuario podrá tomarla.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Dejar libre')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    String msg;
+    try {
+      final resp = await http
+          .post(Uri.parse(_liberarOrdenApi), body: {'user_id': _userId, 'order_id': '$id'})
+          .timeout(const Duration(seconds: 20));
+      final data = json.decode(resp.body) as Map<String, dynamic>;
+      msg = (data['message'] ?? 'Listo').toString();
+    } catch (_) {
+      msg = 'Sin conexión. Intenta de nuevo.';
+    }
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     _load();
   }
@@ -367,6 +400,26 @@ class _ListaOrdenesAppPageState extends State<ListaOrdenesAppPage> with SingleTi
                     ),
                   ),
                 ],
+                if (o['puede_liberar'] == true) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _liberar(o),
+                      icon: const Icon(Icons.undo_rounded),
+                      label: const Text('Dejar libre'),
+                    ),
+                  ),
+                ],
+                if (o['puede_ver_gps'] == true) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _verGps(o),
+                      icon: const Icon(Icons.chat_rounded),
+                      label: const Text('Chat Temporal'),
+                    ),
+                  ),
+                ],
                 if (_canAssign && const [1, 4, 5, 11].contains(o['estado_codigo'])) ...[
                   const SizedBox(width: 8),
                   Expanded(
@@ -383,6 +436,29 @@ class _ListaOrdenesAppPageState extends State<ListaOrdenesAppPage> with SingleTi
         ),
       ),
     );
+  }
+
+  // Abre el chat de la orden con el motoboy; ahí está el mapa GPS. Solo lo llama quien tiene permiso.
+  Future<void> _verGps(Map<String, dynamic> o) async {
+    final orderId = o['id'] as int;
+    try {
+      final res = await http.get(Uri.parse('$_gpsOrdenApi?user_id=$_userId&order_id=$orderId'));
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      if (!mounted) return;
+      final chat = data['chat'] as Map<String, dynamic>?;
+      if (data['puede_ver'] != true || chat == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No hay chat temporal disponible para esta orden.')),
+        );
+        return;
+      }
+      await abrirChatDeOrden(context, chat);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sin conexión. Reintenta.')),
+      );
+    }
   }
 
   Widget _body() {

@@ -9,6 +9,51 @@ import '../constants/app_constants.dart';
 import '../constants/firestore_constants.dart';
 import 'chat_page.dart' show ChatPage, ChatPageArguments;
 
+/// Abre el chat de una orden con su motoboy. Lo usan Chat Temporales y la lista de órdenes
+/// para que ambos entren a la misma sala (`order-{id}-{uids}`).
+Future<void> abrirChatDeOrden(BuildContext context, Map<String, dynamic> order) async {
+  final motoboyFirebaseUid = (order['motoboy_firebase_uid'] ?? '') as String;
+  final motoboyName        = (order['motoboy_name']         ?? 'Motoboy') as String;
+  final orderId            = order['order_id'] as int;
+  final motoboyLamanoId    = (order['motoboy_id'] ?? 0).toString();
+  final isGroup            = order['is_group'] == true;
+  final motoboy2Uid        = (order['motoboy2_firebase_uid'] ?? '') as String;
+
+  if (motoboyFirebaseUid.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('El motoboy aún no tiene sesión activa. Reintenta en un momento.'),
+        backgroundColor: Colors.orange,
+      ),
+    );
+    return;
+  }
+
+  final myFirebaseUid = (await SharedPreferences.getInstance()).getString(FirestoreConstants.id) ?? '';
+  if (!context.mounted) return;
+  // Las reglas de Firestore solo dejan leer la sala si el UID aparece en su nombre.
+  final participants = <String>{};
+  if (myFirebaseUid.isNotEmpty) participants.add(myFirebaseUid);
+  participants.add(motoboyFirebaseUid);
+  if (motoboy2Uid.isNotEmpty) participants.add(motoboy2Uid);
+  final sorted = participants.toList()..sort((a, b) => b.compareTo(a));
+  final customGroupChatId = 'order-$orderId-${sorted.join('-')}';
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => ChatPage(
+        arguments: ChatPageArguments(
+          peerId:            motoboyFirebaseUid,
+          peerAvatar:        '',
+          peerNickname:      isGroup ? '👥 $motoboyName · Orden #$orderId' : '$motoboyName · Orden #$orderId',
+          customGroupChatId: customGroupChatId,
+          peerLamanoId:      motoboyLamanoId,
+        ),
+      ),
+    ),
+  );
+}
+
 /// Shows active orders (created by this agent/executive) that have a motoboy
 /// assigned.  Tapping an order opens a Firebase chat with the motoboy using
 /// customGroupChatId = 'order-{orderId}'.
@@ -23,7 +68,7 @@ class _TempChatsPageState extends State<TempChatsPage> with AutomaticKeepAliveCl
   @override
   bool get wantKeepAlive => true;
 
-  static const Set<String> _allowedCreatorRoleIds = {'1', '5', '6', '9'};
+  static const Set<String> _allowedCreatorRoleIds = {'1', '2', '5', '6', '9'};
 
   List<Map<String, dynamic>> _orders = [];
   bool _loading = true;
@@ -86,48 +131,7 @@ class _TempChatsPageState extends State<TempChatsPage> with AutomaticKeepAliveCl
     }
   }
 
-  Future<void> _openChat(Map<String, dynamic> order) async {
-    final motoboyFirebaseUid = (order['motoboy_firebase_uid'] ?? '') as String;
-    final motoboyName        = (order['motoboy_name']         ?? 'Motoboy') as String;
-    final orderId            = order['order_id'] as int;
-    final motoboyLamanoId    = (order['motoboy_id'] ?? 0).toString();
-    final isGroup            = order['is_group'] == true;
-    final motoboy2Uid        = (order['motoboy2_firebase_uid'] ?? '') as String;
-
-    if (motoboyFirebaseUid.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('El motoboy aún no tiene sesión activa. Reintenta en un momento.'),
-          backgroundColor: Colors.orange,
-        ),
-      );
-      return;
-    }
-
-    final myFirebaseUid = (await SharedPreferences.getInstance()).getString(FirestoreConstants.id) ?? '';
-    if (!mounted) return;
-    // Las reglas de Firestore solo dejan leer la sala si el UID aparece en su nombre.
-    final participants = <String>{};
-    if (myFirebaseUid.isNotEmpty) participants.add(myFirebaseUid);
-    participants.add(motoboyFirebaseUid);
-    if (motoboy2Uid.isNotEmpty) participants.add(motoboy2Uid);
-    final sorted = participants.toList()..sort((a, b) => b.compareTo(a));
-    final customGroupChatId = 'order-$orderId-${sorted.join('-')}';
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ChatPage(
-          arguments: ChatPageArguments(
-            peerId:            motoboyFirebaseUid,
-            peerAvatar:        '',
-            peerNickname:      isGroup ? '👥 $motoboyName · Orden #$orderId' : '$motoboyName · Orden #$orderId',
-            customGroupChatId: customGroupChatId,
-            peerLamanoId:      motoboyLamanoId,
-          ),
-        ),
-      ),
-    );
-  }
+  Future<void> _openChat(Map<String, dynamic> order) => abrirChatDeOrden(context, order);
 
   Color _stateColor(int state) {
     switch (state) {

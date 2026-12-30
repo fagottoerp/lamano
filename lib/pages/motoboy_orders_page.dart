@@ -1524,7 +1524,7 @@ class _TerminarOrderSheetState extends State<_TerminarOrderSheet> {
   void initState() {
     super.initState();
     _photos = [
-      _PhotoEntry(label: 'Foto del cliente', required: true),
+      _PhotoEntry(label: 'Foto del cliente', required: false),
       _PhotoEntry(label: 'Foto de la casa',  required: false),
       _PhotoEntry(label: 'Foto del auto',    required: false),
       _PhotoEntry(label: 'Foto de patente',  required: false),
@@ -1557,7 +1557,7 @@ class _TerminarOrderSheetState extends State<_TerminarOrderSheet> {
   double get _restante    => widget.orderTotal - _totalPagado;
 
   bool get _canSubmit {
-    if (_photos[0].file == null) return false;
+    // Las fotos y comprobantes son opcionales: solo se valida el pago y que el monto cuadre.
     if (widget.isCreditOrder) return true;
     if (_payments.isEmpty) return false;
     for (final p in _payments) {
@@ -1824,6 +1824,21 @@ class _TerminarOrderSheetState extends State<_TerminarOrderSheet> {
               padding: const EdgeInsets.all(16),
               children: [
 
+                // AVISO: fotos y comprobantes opcionales
+                Container(
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEE2E2),
+                    border: Border.all(color: const Color(0xFFDC2626), width: 1.5),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    '⚠️ Las fotos y comprobantes son opcionales: no son necesarios para confirmar la entrega.',
+                    style: TextStyle(color: Color(0xFF991B1B), fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                ),
+
                 // SECTION: Evidencias
                 _sectionHeader(Icons.camera_alt_outlined, 'Evidencias de entrega', Colors.blue),
                 const SizedBox(height: 10),
@@ -1916,13 +1931,11 @@ class _TerminarOrderSheetState extends State<_TerminarOrderSheet> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(
-                      _photos[0].file == null
-                          ? '📸 La foto del cliente es obligatoria'
-                          : widget.isCreditOrder
-                              ? 'Completa las evidencias para confirmar la entrega'
-                              : _restante.abs() > 1
-                              ? 'El monto pagado no coincide con el total de la orden'
-                              : 'Completa todos los campos de pago',
+                      widget.isCreditOrder
+                          ? 'Completa las evidencias para confirmar la entrega'
+                          : _restante.abs() > 1
+                          ? 'El monto pagado no coincide con el total de la orden'
+                          : 'Completa todos los campos de pago',
                       style: const TextStyle(color: Color(0xFF92400e), fontSize: 12),
                       textAlign: TextAlign.center,
                     ),

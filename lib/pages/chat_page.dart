@@ -16,13 +16,13 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter_chat_demo/models/models.dart';
 import 'package:flutter_chat_demo/pages/pages.dart';
+import 'package:flutter_chat_demo/pages/order_chat_page.dart';
 import 'package:flutter_chat_demo/providers/providers.dart';
 import 'package:flutter_chat_demo/utils/utilities.dart';
 import 'package:flutter_chat_demo/widgets/widgets.dart';
 import 'package:flutter_chat_demo/widgets/rainbow_text.dart';
 import 'package:flutter_chat_demo/widgets/location_map_bubble.dart';
-import 'package:flutter_chat_demo/widgets/sticker_picker.dart';
-import 'package:flutter_chat_demo/widgets/whatsapp_emoji_picker.dart';
+import 'package:flutter_chat_demo/widgets/chat_media_panel.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:fluttertoast/fluttertoast.dart';
@@ -46,7 +46,10 @@ class ChatPage extends StatefulWidget {
   final ChatPageArguments arguments;
 
   @override
-  ChatPageState createState() => ChatPageState();
+  State<ChatPage> createState() {
+    final sala = arguments.customGroupChatId ?? '';
+    return sala.startsWith('order-') ? OrderChatPageState() : ChatPageState();
+  }
 }
 
 class ChatPageState extends State<ChatPage> {
@@ -57,7 +60,7 @@ class ChatPageState extends State<ChatPage> {
   final _limitIncrement = 20;
   String _groupChatId = "";
   bool _autoGreetingSent = false; // prevent duplicate greeting
-  bool _viewerIsAgente = false;   // true if current user can see GPS
+  bool _viewerIsAgente = false;   // true if current user is the order creator or an admin (can see GPS)
   bool _gpsBannerExpanded = true;   // toggle hide/show GPS map banner
   Map<String, dynamic>? _motoGps; // live GPS data (WebSocket)
   String _motoPeerId = '';
@@ -101,7 +104,6 @@ class ChatPageState extends State<ChatPage> {
   StreamSubscription<DocumentSnapshot>? _typingSub;
   StreamSubscription<DocumentSnapshot>? _peerPresenceSub;
   StreamSubscription<DocumentSnapshot>? _peerUserSub;
-  Timer? _typingTimer;
   bool _isCurrentlyMarkedTyping = false;
   DateTime _lastTypingWrite = DateTime.fromMillisecondsSinceEpoch(0);
   String _peerAvatarUrl = '';
@@ -246,24 +248,22 @@ class ChatPageState extends State<ChatPage> {
   // volver a tocar Firestore hasta que realmente deja de escribir 5s.
   // El receptor considera el "escribiendo" vencido a los 10 s, así que mientras
   // se sigue tecleando se refresca `ts` cada 4 s (máximo una escritura por 4 s).
+  // Escribe `isTyping:true` como máximo cada 8 s mientras se teclea (el
+  // receptor descarta lo que tenga más de 10 s). Ya no se escribe `false` al
+  // dejar de teclear: expira solo. Sí se escribe `false` al borrar el texto.
   void _onTypingChanged(String val) {
-    final isTyping = val.isNotEmpty;
-    _typingTimer?.cancel();
-
-    if (isTyping) {
-      final now = DateTime.now();
-      if (!_isCurrentlyMarkedTyping || now.difference(_lastTypingWrite) > const Duration(seconds: 4)) {
-        _isCurrentlyMarkedTyping = true;
-        _lastTypingWrite = now;
-        _chatProvider.setTyping(_groupChatId, _currentUserId, true);
-      }
-      _typingTimer = Timer(const Duration(seconds: 5), () {
+    if (val.isEmpty) {
+      if (_isCurrentlyMarkedTyping) {
         _isCurrentlyMarkedTyping = false;
         _chatProvider.setTyping(_groupChatId, _currentUserId, false);
-      });
-    } else if (_isCurrentlyMarkedTyping) {
-      _isCurrentlyMarkedTyping = false;
-      _chatProvider.setTyping(_groupChatId, _currentUserId, false);
+      }
+      return;
+    }
+    final now = DateTime.now();
+    if (!_isCurrentlyMarkedTyping || now.difference(_lastTypingWrite) > const Duration(seconds: 8)) {
+      _isCurrentlyMarkedTyping = true;
+      _lastTypingWrite = now;
+      _chatProvider.setTyping(_groupChatId, _currentUserId, true);
     }
   }
 
@@ -275,7 +275,6 @@ class ChatPageState extends State<ChatPage> {
     _peerPresenceSub?.cancel();
     _peerUserSub?.cancel();
     _audioStateSub?.cancel();
-    _typingTimer?.cancel();
     _chatProvider.setTyping(_groupChatId, _currentUserId, false);
     for (final c in _videoControllers.values) { c.dispose(); }
     _audioRecorder.dispose();
@@ -363,27 +362,30 @@ class ChatPageState extends State<ChatPage> {
       if (online) _markMyMessagesDelivered();
     });
 
-    // Determine if viewer can see GPS for order chats using immutable backend role IDs.
-    final role = (_authProvider.prefs.getString(FirestoreConstants.aboutMe) ?? '').toLowerCase();
-    final rolId = _authProvider.prefs.getString(FirestoreConstants.rolId) ?? '';
-    _viewerIsAgente = rolId == '1' || rolId == '5' || rolId == '6' || rolId == '9';
-
-    // Subscribe to live GPS for order chats (only for agente/admin viewers)
-    if (_groupChatId.startsWith('order-') && peerId.isNotEmpty && _viewerIsAgente) {
-      _motoPeerId = peerId;
-      GpsWsService.instance.positions.addListener(_onMotoPos);
-      _onMotoPos();
+    // GPS del motoboy en órdenes: solo quien creó la orden (se confirma en el servidor).
+    if (_groupChatId.startsWith('order-') && peerId.isNotEmpty) {
+      _verificarPermisoGps(peerId);
+      _registrarChatOrden();
     }
 
-    // Auto-greeting for order chats (opened by agente/ejecutivo)
+    // Auto-greeting para chats de orden: se envía una sola vez por chat (se verifica en Firestore,
+    // no solo en memoria, para que al reabrir el chat no se repita).
     if (_groupChatId.startsWith('order-') && !_autoGreetingSent) {
-      Future.delayed(const Duration(milliseconds: 1800), () {
+      Future.delayed(const Duration(milliseconds: 1800), () async {
         if (!mounted || _autoGreetingSent) return;
+        _autoGreetingSent = true;
         if (_listMessage.isEmpty) {
-          _autoGreetingSent = true;
           const greeting =
               '👋 Hola, soy quien creó tu orden. Te guiaré en el proceso de ruta '
               'y podré ver tu ubicación para ayudarte. Siempre estaré atento. 🗺️';
+          final yaExiste = await FirebaseFirestore.instance
+              .collection(FirestoreConstants.pathMessageCollection)
+              .doc(_groupChatId)
+              .collection(_groupChatId)
+              .where(FirestoreConstants.content, isEqualTo: greeting)
+              .limit(1)
+              .get();
+          if (!mounted || yaExiste.docs.isNotEmpty) return;
           _chatProvider.sendMessage(
             greeting,
             0,
@@ -970,6 +972,41 @@ class ChatPageState extends State<ChatPage> {
     );
   }
 
+  // Registra el chat de orden como temporal: el servidor lo borra al completar la orden.
+  Future<void> _registrarChatOrden() async {
+    final partes = _groupChatId.split('-');
+    final orderId = partes.length > 1 ? int.tryParse(partes[1]) : null;
+    if (orderId == null) return;
+    try {
+      await http.post(
+        Uri.parse('http://93.127.135.73/lamano/api_chat_orden_registrar.php'),
+        body: {'order_id': '$orderId', 'group_chat_id': _groupChatId},
+      );
+    } catch (_) {
+      // Sin conexión: el chat no se marca como temporal en esta apertura.
+    }
+  }
+
+  // Solo el creador de la orden o un admin ve el GPS del motoboy. Se confirma en el servidor.
+  Future<void> _verificarPermisoGps(String peerId) async {
+    final parts = _groupChatId.split('-');
+    if (parts.length < 2) return;
+    final orderId = int.tryParse(parts[1]);
+    final lamanoId = _authProvider.prefs.getString(FirestoreConstants.lamanoUserId) ?? '';
+    if (orderId == null || lamanoId.isEmpty) return;
+    try {
+      final res = await http.get(Uri.parse('http://93.127.135.73/lamano/api_gps_orden_app.php?user_id=$lamanoId&order_id=$orderId'));
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      if (data['puede_ver'] != true || !mounted) return;
+      setState(() => _viewerIsAgente = true);
+      _motoPeerId = peerId;
+      GpsWsService.instance.positions.addListener(_onMotoPos);
+      _onMotoPos();
+    } catch (_) {
+      // Sin conexión: no se muestra el GPS.
+    }
+  }
+
   void _onMotoPos() {
     if (!mounted || _motoPeerId.isEmpty) return;
     final p = GpsWsService.instance.positionForFbUid(_motoPeerId);
@@ -1203,7 +1240,6 @@ class ChatPageState extends State<ChatPage> {
       }
       _chatProvider.setTyping(_groupChatId, _currentUserId, false);
       _isCurrentlyMarkedTyping = false;
-      _typingTimer?.cancel();
       try {
         await _chatProvider.sendMessage(
           content,
@@ -1466,6 +1502,23 @@ class ChatPageState extends State<ChatPage> {
       clipBehavior: Clip.none,
       children: [
         bubble,
+        if (!_selectionMode && !isDeleted)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: GestureDetector(
+              onTap: () => _showReactionPicker(document.id),
+              child: Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 3)],
+                ),
+                child: const Icon(Icons.keyboard_arrow_down, size: 16, color: Colors.black54),
+              ),
+            ),
+          ),
         if (isSelected)
           Positioned(
             top: -6,
@@ -1668,7 +1721,7 @@ class ChatPageState extends State<ChatPage> {
   }
 
   void _showReactionPicker(String messageId) {
-    const emojis = ['❤️', '👍', '😂', '😮', '😢', '👏'];
+    const emojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
     String _deletedBy = '';
     String _msgContent = '';
     int _msgType = TypeMessage.text;
@@ -1704,6 +1757,32 @@ class ChatPageState extends State<ChatPage> {
               ),
             ),
             const Divider(height: 1),
+            if (_deletedBy.isEmpty)
+              ListTile(
+                leading: const Icon(Icons.reply, color: ColorConstants.primaryColor),
+                title: const Text('Responder', style: TextStyle(fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(context);
+                  final isMeMsg = _listMessage.any((d) => d.id == messageId &&
+                      (d.data() as Map<String, dynamic>)[FirestoreConstants.idFrom] == _currentUserId);
+                  setState(() => _replyTo = {
+                    'content': _msgContent,
+                    'senderName': isMeMsg ? _authProvider.prefs.getString(FirestoreConstants.nickname) ?? 'Yo' : widget.arguments.peerNickname,
+                    'msgId': messageId,
+                    'type': _msgType,
+                  });
+                },
+              ),
+            if (_deletedBy.isEmpty && _msgType == TypeMessage.text)
+              ListTile(
+                leading: const Icon(Icons.copy_outlined, color: ColorConstants.primaryColor),
+                title: const Text('Copiar', style: TextStyle(fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(context);
+                  Clipboard.setData(ClipboardData(text: _msgContent));
+                  Fluttertoast.showToast(msg: 'Mensaje copiado');
+                },
+              ),
             if (canForward)
               ListTile(
                 leading: const Icon(Icons.forward_outlined, color: ColorConstants.primaryColor),
@@ -2543,7 +2622,7 @@ class ChatPageState extends State<ChatPage> {
               ),
             ),
           if (_showEmojiPicker)
-            WhatsAppEmojiPicker(
+            ChatMediaPanel(
               onEmojiSelected: (emoji) {
                 final currentText = _chatInputController.text;
                 final selection = _chatInputController.selection;
@@ -2559,11 +2638,8 @@ class ChatPageState extends State<ChatPage> {
                   ),
                 );
               },
-            ),
-          if (_showStickerPanel)
-            StickerPicker(
               onStickerSelected: (stickerUrl) {
-                setState(() => _showStickerPanel = false);
+                setState(() => _showEmojiPicker = false);
                 _onSendMessage(stickerUrl, TypeMessage.image);
               },
             ),
@@ -2582,29 +2658,29 @@ class ChatPageState extends State<ChatPage> {
                 childAspectRatio: 1.12,
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
-                  _buildAttachOption(Icons.insert_drive_file_outlined, 'Documento', () {
+                  _buildAttachOption(Icons.insert_drive_file, 'Documento', const Color(0xFF5B5BD6), () {
                     setState(() => _showAttachPanel = false);
                     _pickAndSendDocument();
                   }),
-                  _buildAttachOption(Icons.camera_alt_outlined, 'Cámara', () {
+                  _buildAttachOption(Icons.camera_alt, 'Cámara', const Color(0xFFE94B6B), () {
                     setState(() => _showAttachPanel = false);
                     _pickImage(source: ImageSource.camera).then((isSuccess) {
                       if (isSuccess) _uploadFile();
                     });
                   }),
-                  _buildAttachOption(Icons.photo_outlined, 'Galería', () {
+                  _buildAttachOption(Icons.photo, 'Fotos y videos', const Color(0xFF8E4FD6), () {
                     setState(() => _showAttachPanel = false);
                     _pickAndSendMultipleImages();
                   }),
-                  _buildAttachOption(Icons.headphones_outlined, 'Audio', () {
+                  _buildAttachOption(Icons.headphones, 'Audio', const Color(0xFFF0852B), () {
                     setState(() => _showAttachPanel = false);
                     _startRecording();
                   }),
-                  _buildAttachOption(Icons.location_on_outlined, 'Ubicación', () {
+                  _buildAttachOption(Icons.location_on, 'Ubicación', const Color(0xFF1FAD5B), () {
                     setState(() => _showAttachPanel = false);
                     _shareLocation();
                   }),
-                  _buildAttachOption(Icons.person_outline, 'Contacto', () {
+                  _buildAttachOption(Icons.person, 'Contacto', const Color(0xFF2196F3), () {
                     setState(() => _showAttachPanel = false);
                     Fluttertoast.showToast(msg: 'Contactos próximamente');
                   }),
@@ -2742,7 +2818,7 @@ class ChatPageState extends State<ChatPage> {
     );
   }
 
-  Widget _buildAttachOption(IconData icon, String label, VoidCallback onTap) {
+  Widget _buildAttachOption(IconData icon, String label, Color color, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
@@ -2752,11 +2828,8 @@ class ChatPageState extends State<ChatPage> {
           Container(
             width: 56,
             height: 56,
-            decoration: const BoxDecoration(
-              color: Color(0xFFE6F8F1),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: Color(0xFF20C788), size: 24),
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            child: Icon(icon, color: Colors.white, size: 26),
           ),
           const SizedBox(height: 7),
           Text(label, style: const TextStyle(fontSize: 12, color: ColorConstants.textPrimary)),

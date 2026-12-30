@@ -4,8 +4,9 @@ import 'package:flutter/material.dart';
 /// Emojis organizados por categorías
 class WhatsAppEmojiPicker extends StatefulWidget {
   final Function(String) onEmojiSelected;
+  final double height;
 
-  const WhatsAppEmojiPicker({super.key, required this.onEmojiSelected});
+  const WhatsAppEmojiPicker({super.key, required this.onEmojiSelected, this.height = 280});
 
   @override
   State<WhatsAppEmojiPicker> createState() => _WhatsAppEmojiPickerState();
@@ -152,7 +153,7 @@ class _WhatsAppEmojiPickerState extends State<WhatsAppEmojiPicker> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 280,
+      height: widget.height,
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Colors.grey.shade300)),
