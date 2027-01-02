@@ -315,7 +315,13 @@ class AppUpdater {
         dir = await getExternalStorageDirectory();
       } catch (_) {}
       dir ??= await getTemporaryDirectory();
-      final savePath = '${dir.path}/lamano-update-v$version.apk';
+      // El nombre incluye el build (ej. clonewhatsapp_v3.13.70_320.apk). Antes solo usaba
+      // la versión: la 319 y la 320 tienen el mismo tamaño, y un archivo viejo hacía que el
+      // servidor respondiera 416 y se instalara la build anterior.
+      final nombreApk = Uri.parse(url).pathSegments.isNotEmpty
+          ? Uri.parse(url).pathSegments.last
+          : 'lamano-update-v$version.apk';
+      final savePath = '${dir.path}/$nombreApk';
       final file = File(savePath);
 
       await _downloadWithRetries(

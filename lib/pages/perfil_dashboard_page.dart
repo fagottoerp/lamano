@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/firestore_constants.dart';
 import 'mi_perfil_page.dart';
+import 'solicitud_compra_page.dart';
 import 'motoboy_orders_page.dart';
 import 'lista_ordenes_app_page.dart';
 import 'traspasos_activos_page.dart';
@@ -223,14 +224,6 @@ class _PerfilDashboardPageState extends State<PerfilDashboardPage> {
                             colors: const [Color(0xFFF97316), Color(0xFFEA580C)],
                             onTap: () => _open(const _DeliveriesPage()),
                           ),
-                          if (_count('bienes') > 0)
-                            _ModuleCard(
-                              title: 'Vehículos',
-                              subtitle: '${_count('bienes')} asignados',
-                              icon: Icons.directions_car_filled_rounded,
-                              colors: const [Color(0xFF0284C7), Color(0xFF0369A1)],
-                              onTap: () => _open(_AssetsPage(items: _list('bienes'), userId: _userId)),
-                            ),
                           _ModuleCard(
                             title: 'Negocios',
                             subtitle: _count('negocios') == 0
@@ -254,6 +247,13 @@ class _PerfilDashboardPageState extends State<PerfilDashboardPage> {
                             colors: const [Color(0xFF2563EB), Color(0xFF1D4ED8)],
                             onTap: () => _open(const ListaOrdenesAppPage()),
                           )),
+                          _ModuleCard(
+                            title: 'Solicitud de compra',
+                            subtitle: 'Pide artículos o vehículos',
+                            icon: Icons.shopping_cart_checkout_rounded,
+                            colors: const [Color(0xFF0D9488), Color(0xFF0F766E)],
+                            onTap: () => _open(const SolicitudCompraPage()),
+                          ),
                           _ModuleCard(
                             title: 'Finanzas',
                             subtitle: 'Movimientos y solicitudes',

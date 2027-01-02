@@ -22,7 +22,6 @@ import 'package:flutter_chat_demo/pages/login_page.dart';
 import 'package:flutter_chat_demo/pages/settings_page.dart';
 import 'package:flutter_chat_demo/pages/admin_group_manage_page.dart';
 import 'package:flutter_chat_demo/pages/contacts_page.dart';
-import 'package:flutter_chat_demo/pages/traspasos_activos_page.dart';
 import 'package:flutter_chat_demo/pages/perfil_dashboard_page.dart';
 import 'package:flutter_chat_demo/pages/unified_chats_list.dart';
 import 'package:flutter_chat_demo/pages/mapa_mundis_page.dart';
@@ -1086,7 +1085,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
           if (appBarTitles[_selectedTab] == 'Inicio')
             IconButton(
-              tooltip: 'Actualizaciones',
+              tooltip: 'Notificaciones',
               onPressed: () => AppUpdater.showVersionSheet(context),
               icon: Stack(
                 clipBehavior: Clip.none,
@@ -1104,6 +1103,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ],
               ),
             ),
+          if (appBarTitles[_selectedTab] == 'Inicio') _buildNuevoMenu(),
           _buildPopupMenu(),
         ],
       ),
@@ -1128,12 +1128,16 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (_canSeeTempChats) {'key': 'temp', 'icon': Icons.forum_outlined, 'active': Icons.forum, 'label': 'Chat Temp.'},
       if (_canSeeCaminadorMenu) {'key': 'caminador', 'icon': Icons.directions_walk_outlined, 'active': Icons.directions_walk, 'label': 'Caminador'},
       if (_isMotoboy) {'key': 'orders', 'icon': Icons.delivery_dining_outlined, 'active': Icons.delivery_dining, 'label': 'Mis Órdenes'},
+      // Perfil va al final de la lista para no desplazar los índices del IndexedStack; se muestra segundo.
+      {'key': 'perfil', 'icon': Icons.person_outline, 'active': Icons.person, 'label': 'Perfil'},
     ];
-    // Inicio se muestra primero en la barra; cada pestaña conserva su índice real en el IndexedStack.
+    // Inicio y Perfil van primero; cada pestaña conserva su índice real en el IndexedStack.
+    // Perfil no es pestaña del IndexedStack: abre PerfilDashboardPage como ruta.
     final order = [
       rawItems.indexWhere((m) => m['key'] == 'home'),
+      rawItems.indexWhere((m) => m['key'] == 'perfil'),
       for (var i = 0; i < rawItems.length; i++)
-        if (rawItems[i]['key'] != 'home') i,
+        if (rawItems[i]['key'] != 'home' && rawItems[i]['key'] != 'perfil') i,
     ];
 
     // Badges por consulta periódica (no listener). Solo se piden los chats con
@@ -1192,6 +1196,13 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             if (_isShiftUser && _mustStartShift) {
                               final lamanoUserId = _authProvider.prefs.getString(FirestoreConstants.lamanoUserId) ?? '';
                               _showShiftLockDialog(lamanoUserId, mustStart: true);
+                              return;
+                            }
+                            if (item['key'] == 'perfil') {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => const PerfilDashboardPage()),
+                              );
                               return;
                             }
                             setState(() {
@@ -1481,17 +1492,6 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       child: SafeArea(
         child: Column(
           children: [
-            // Degradado verde suave que se desvanece a blanco antes de las conversaciones.
-            Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xFFEEF9F3), Colors.white],
-                ),
-              ),
-              child: _buildQuickActions(),
-            ),
             const Expanded(child: UnifiedChatsList()),
           ],
         ),
@@ -1499,93 +1499,34 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildQuickActions() {
-    Widget tile({
-      required IconData icon,
-      required String label,
-      required VoidCallback onTap,
-      bool badge = false,
-    }) {
-      final card = Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE3EEE8)),
-              boxShadow: const [BoxShadow(color: Color(0x0F000000), blurRadius: 10, offset: Offset(0, 3))],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, color: const Color(0xFF1FA45B), size: 26),
-                const SizedBox(height: 8),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: ColorConstants.textPrimary),
-                  ),
-                ),
-              ],
-            ),
+  Widget _buildNuevoMenu() {
+    return PopupMenuButton<String>(
+      tooltip: 'Nuevo',
+      offset: const Offset(0, 44),
+      onSelected: (value) {
+        if (value == 'grupo') {
+          Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminGroupManagePage()));
+        } else if (value == 'chat') {
+          Navigator.push(context, MaterialPageRoute(builder: (_) => const ContactsPage()));
+        }
+      },
+      itemBuilder: (_) => [
+        if (_isAdmin)
+          const PopupMenuItem(
+            value: 'grupo',
+            child: ListTile(leading: Icon(Icons.groups_rounded), title: Text('Crear grupo'), contentPadding: EdgeInsets.zero),
           ),
+        const PopupMenuItem(
+          value: 'chat',
+          child: ListTile(leading: Icon(Icons.person_search_rounded), title: Text('Buscar usuario para chatear'), contentPadding: EdgeInsets.zero),
         ),
-      );
-      return Expanded(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          child: badge ? conContadorOrdenes(card) : card,
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      child: Row(
-        children: [
-          if (_isAdmin)
-            tile(
-              icon: Icons.groups_rounded,
-              label: 'Crear grupo',
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const AdminGroupManagePage()),
-              ),
-            ),
-          tile(
-            icon: Icons.swap_horiz_rounded,
-            label: 'Traspaso',
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const TraspasosActivosPage()),
-            ),
-          ),
-          tile(
-            icon: Icons.receipt_long_rounded,
-            label: 'Lista de Órdenes',
-            badge: true,
-            onTap: _openListaOrdenes,
-          ),
-          tile(
-            icon: Icons.person_rounded,
-            label: 'Mi Perfil',
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const PerfilDashboardPage()),
-            ),
-          ),
-          tile(
-            icon: Icons.task_alt_rounded,
-            label: 'Actualizaciones',
-            onTap: () => AppUpdater.showVersionSheet(context),
-          ),
-        ],
+      ],
+      child: Container(
+        width: 32,
+        height: 32,
+        margin: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: const BoxDecoration(color: Color(0xFF1FA45B), shape: BoxShape.circle),
+        child: const Icon(Icons.add, color: Colors.white, size: 22),
       ),
     );
   }
